@@ -1,6 +1,6 @@
 # Sequential implementation roadmap
 
-Status: **Phase 0 complete; Phase 1 implementation delivered with browser acceptance NOT TESTED, 2026-12-01**. Phases 2–7 remain planned and unimplemented. Current authorization covers finishing Phase 1 code/documentation only. Computer Use is prohibited by the user. Numeric criteria for future phases are proposed targets, not achieved benchmarks.
+Status: **Phases 1 and 2 implemented; Phase 2 CLI extraction and build pass, 2026-12-01**. Browser acceptance remains **NOT TESTED**. Phase 3 companion work is upcoming and unimplemented. Supported PDFs contain accessible text; the former OCR plan and Phase 2A/2B split are superseded. Current authorization ends after Phase 2 publication. Computer Use is prohibited.
 
 Common contracts: [product](product.md), [design](design.md), [architecture](architecture.md), [shared spoiler policy and evaluation](spoiler-policy.md). `V` is viewing position, `K` the active confirmed boundary, `F` the historical maximum; no phase may substitute `V/F` for `K`. Stable sources use document hash, immutable extraction revision, 0-based PDF page index, code-point spans, and boxes where reliable. Printed labels are display metadata.
 
@@ -41,34 +41,37 @@ Common contracts: [product](product.md), [design](design.md), [architecture](arc
 
 **Exclusions:** backend/authentication, server upload/cloud sync, extraction/OCR/embeddings, AI/character/media features or their placeholder controls, knowledge-boundary UI, analytics/billing, PWA/offline-installation guarantees, deployment, paid APIs and an extensive test suite.
 
-## Phase 2 — Text extraction, source mapping, and Persian OCR
+## Phase 2 - Local Persian text extraction and source mapping
 
-**Dependencies:** working Phase 1 reader and local identity/progress model. Confirm storage/identity/retention choices before hosted access; keep loopback-only development identity until a real authentication scheme is configured.
+**Dependencies:** Phase 1 PDF.js reader/IndexedDB library, confirmed accessible-text PDFs, existing original Persian fixture. No backend, provider or new dependency is needed.
 
-**Small tasks:**
+**Small tasks and delivered behavior:**
 
-1. Introduce FastAPI, PostgreSQL and migrations, private filesystem storage adapter, owner authorization, and upload/file/progress contracts. Adopt local records only on matching byte identity and correct owner. Implement deletion, limits and negative ownership tests immediately.
-2. Add one durable leased worker and jobs/attempts, stage status, cancellation, retry policy and crash recovery. Separate PDF reading readiness from text/OCR/index readiness.
-3. Implement native per-page extraction with canonical code-point text, normalization reverse maps, immutable revision/source IDs, physical indexes and optional printed labels. Resolve citations to the original page; highlight only reliable boxes.
-4. Classify native/scanned/mixed pages and quality. Implement Persian OCR candidate behind an adapter; render/deskew with recorded transforms, preserve region provenance and deduplicate native/OCR text. Keep bad pages readable but excluded from AI.
-5. Introduce explicit contiguous-prefix confirmation, lower-boundary correction and boundary display before any AI use; navigation still writes `V` only. Build page-local lexical indexing and boundary-clipped eligible-text access. Add partial-page support only with verified mapping and conservative revision invalidation. These controls are planned here, not part of Phase 1.
-6. Produce six-page native, scanned and mixed fixtures and golden page/span/box maps from the [original story](spoiler-policy.md); record extractor versions and quality results.
+1. Preserve original PDF.js items, item indexes/direction/font/transforms/dimensions, page view box/rotation and optional page-label catalog entries. Build ordinary single-column Persian reading order without reversing strings.
+2. Assemble ordered raw text and paragraph-like blocks, retaining synthetic separators, stable item/block IDs and code-point source spans. Keep cross-page neighbor indexes explicit; no block crosses pages.
+3. Store separate normalized text, conservatively mapping Yeh/Kaf, Arabic presentation forms and whitespace. Preserve punctuation, diacritics, paragraph breaks and ZWNJ, with explicit length-changing normalization maps.
+4. Upgrade IndexedDB non-destructively from version 1 to 2; retain PDFs/preferences/progress, add book-instance epochs and extraction manifest/page stores. Publish completed pages atomically, reuse/resume results and regenerate stale versions.
+5. Process one page at a time with yields/current-page priority. Record failures and offer retry. Guard writes with book-instance/generation identity so deletion/regeneration invalidates old sessions. Keep V/K/F independent.
+6. Add a compact bilingual Book text panel below the PDF: progress, raw/normalized modes, page-level sources, retry and regeneration. No exact highlight claim or AI placeholder.
+7. Update connected documents, run the focused CLI fixture check and one production build, review/stage explicit files and publish to TaleAura/main with remote-SHA verification.
 
-**Deliverables:** persisted private book/progress data; recoverable processing pipeline; evaluated Persian OCR path; immutable, navigable source references; authorized eligible-text interface; extraction report.
+**Deliverables:** extraction/mapping module, local incremental coordinator, IndexedDB migration/guards, bilingual panel/styles, one focused CLI utility and synchronized documentation. Existing PDF bytes and fixture are unchanged; no extracted book data is committed.
 
-**Acceptance:** unsupported/corrupt/encrypted uploads receive explicit errors; scanned and mixed pages have distinct status and provenance. All source samples navigate to the correct physical page; printed labels never shift references. Proposed quality gate is normalized CER ≤1% native / ≤5% OCR for eligible pages with no critical name/revelation corruption. Poor pages are withheld from AI. Boundary clipping happens before passage ranking; no job can publish after book deletion.
+**Acceptance:** source identity includes document hash, extraction/schema/engine versions, generation, physical page index and stable item/block IDs. Normalized offsets never stand in for raw offsets. Completed pages are persisted/reused, unfinished work can resume, and deletion invalidates stale sessions. Text inspection/source jumps and completion do not update K/F. Empty/failed pages have honest localized states; the original PDF stays primary.
 
-**Verification:** extraction/mapping suite from the policy, including at least 30 source spans; yeh/kaf/half-space/code-point tests; skew/rotation/mixed regions; worker termination/retry/idempotency and upload bounds; owner A/B direct-file/job/source attacks; local-to-server progress migration; boundary correction concurrency and backup/deletion design review. Add at least three authorized real Persian PDFs before broad extraction claims. No model needed to verify eligible-prefix construction.
+**Verification performed:** `npm run check:extraction` passes on one original Persian PDF: 6 pages, 16 blocks, 45 mapped items. It checks known text/page association, stable IDs, preserved items/coordinates and length-changing normalization. `npm run build` passes including type checking. Local links, scope consistency, publication inventory and private-data exclusions are reviewed.
 
-**Exclusions:** live companion answers, global book summaries, progressive biographies, images/audio generation, vector database, microservices and deployment. OCR quality must be demonstrated; listing `fas` support is insufficient.
+**NOT TESTED:** browser rendering/interaction, panel mobile/desktop layouts, IndexedDB upgrade/persistence/resume/deletion races, cross-tab behavior and responsiveness. CLI checks do not establish these. No UI automation or broad regression framework is introduced.
+
+**Exclusions:** OCR/scanned-document processing, Phase 2A/2B split, backend/authentication/cloud storage, complex jobs, embeddings/retrieval, providers/paid calls, companion/character/media generation, knowledge controls, deployment and exhaustive compatibility testing.
 
 ## Phase 3 — Grounded reading companion
 
-**Dependencies:** Phase 2 sources, quality gates, shared boundary enforcement, jobs, ownership and usage schema. Resolve language provider availability/privacy, explicit budget and live-call authorization before paid evaluation.
+**Dependencies:** Phase 2 local source maps and versioned text. First design confirmation/correction and K-based filtering; neither exists yet. Resolve the minimum server-side key/provider boundary, privacy, identity if needed and approved budget before live calls. The former Phase 2 backend/job plan is not an implemented dependency.
 
 **Small tasks:**
 
-1. Implement language adapter and test-only deterministic doubles, disabled live mode by default; add transactional usage reservation, idempotency and per-owner/concurrency limits.
+1. Define explicit knowledge confirmation/correction and raw-source K filtering, then the minimum secure server-side provider boundary. Add a language adapter and clearly test-only doubles, disabled live mode by default; enforce approved usage/idempotency/concurrency limits.
 2. Retrieve/rank only the allowed clipped prefix; build delimited evidence prompts with no full-book metadata/summary. Add structured brief/expand outputs, source allowlists, support checks and neutral abstention.
 3. Add the marginal companion and source navigation, correct focus return, pending/cancel/retry states and Persian errors. Do not stream unvalidated partial answers initially.
 4. Persist eligible conversation turns with source envelopes; implement read-time boundary checks for history, cache and job results. Lowering `K` creates fresh eligible context and immediately hides stale content.

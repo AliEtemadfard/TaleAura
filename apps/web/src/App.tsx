@@ -70,7 +70,7 @@ export default function App() {
       if (existing) { setNotice({ key: 'duplicate' }); return; }
       const book: Book = {
         id, filename: file.name, title: file.name.replace(/\.pdf$/i, ''), pageCount, size: file.size,
-        importedAt: Date.now(), lastOpenedAt: null,
+        importedAt: Date.now(), instanceId: crypto.randomUUID(), lastOpenedAt: null,
         reading: { V: { pdf_page_index: 0, zoom_or_fit: 'width' }, K: { pdf_page_index: 0, offset: 0 }, F: { pdf_page_index: 0, offset: 0 }, boundary_revision: 0 },
       };
       await addBook(book, file);

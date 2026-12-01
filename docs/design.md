@@ -1,12 +1,22 @@
 # Experience and visual design
 
-Status: **Phase 1 local library/reader/settings implemented; later surfaces proposed**. The Persian empty library was previously visually inspected. Reader interactions, language switching, mobile layouts and accessibility remain **NOT TESTED** in-browser. Computer Use is prohibited by the user. Confirmed scope is in [product](product.md).
+Status: **Phase 2 local text panel implemented; later AI surfaces proposed**. Reader/panel interactions, language switching, mobile layouts and accessibility remain **NOT TESTED** in-browser. Computer Use is prohibited. Confirmed scope is in [product](product.md).
 
 ## Current Phase 1 surfaces
 
 The app implements the library, local import status/errors, original-page reader, deletion confirmation and a small reading-settings dialog. Both header and settings expose one Persian/English language switch; labels are not displayed twice. The switch persists in IndexedDB and updates the document's language/direction without remounting the open reader. Translations, tooltips, errors and accessible names share stable keys in [i18n.ts](../apps/web/src/i18n.ts).
 
-The reader has previous/next, physical-page entry, fit-to-width and zoom. Settings explain local storage and unchanged PDF typography. UI text-size controls, fit-to-page, printed page labels, boundary confirmation/correction, companion/character/media panels and usage summaries are **future proposals**, not missing Phase 1 controls. The tables below describe the longer-term design; no nonfunctional future controls appear in the current app.
+The reader retains previous/next, physical-page entry, fit-to-width and zoom. Phase 2 adds the text panel below. UI text-size controls, fit-to-page, knowledge confirmation, companion/character/media panels and usage summaries remain future proposals; no nonfunctional AI/media controls appear in the app.
+
+## Phase 2 Book text panel
+
+A compact collapsed-by-default **Book text** disclosure sits below the original PDF and never overlays it. All new copy is centralized in Persian and English. The summary shows saved-page progress; opening it exposes Raw text / Normalized text toggles, physical page index + 1, an optional catalog printed label, paragraph-like blocks, retry and regeneration. Progress reflects committed pages, not estimated percentages.
+
+Processing starts on opening a book and yields between pages even if this panel stays collapsed. Source buttons set the physical page and focus/scroll the original viewport, with no precise highlight claim. Body text remains Persian with automatic text direction even when controls use English; interface settings never restyle the PDF.
+
+Completed text is reused; unfinished work resumes on reopen. Retry attempts unfinished/failed pages; regeneration invalidates the old generation. A page with no accessible text has an honest empty state, with no OCR suggestion. Storage/session errors have localized retry guidance, while reading remains available.
+
+The panel uses the paper/green/border tokens, a bounded scrollable text area, native keyboard disclosure, labeled progress and pressed toggle states. Controls wrap at narrow widths. Its browser interaction, responsiveness and persistence are **NOT TESTED**; CLI extraction is not evidence of those properties.
 
 ## Direction and hierarchy
 
@@ -59,7 +69,7 @@ The shell is designed to avoid horizontal scrolling; only the zoomed PDF viewpor
 | Surface | Primary content and actions | Important behavior and Persian copy |
 | --- | --- | --- |
 | Library | Quiet title «کتابخانهٔ من», add-PDF action, book cards with neutral titles and saved PDF page number | «ادامهٔ مطالعه» restores `V`. Cards never show future character names or AI-derived cover spoilers. Empty: «اولین کتابت را اضافه کن.» Delete exposes what will be removed. |
-| Import/processing | File picker, filename isolated for bidi, size/type validation, upload progress; separate text/OCR/index stages | «باز کردن کتاب» becomes available once the original PDF is available. Avoid invented percentage estimates; show actual bytes/pages completed. Cancel upload separately from cancel extraction. Scanned/mixed state explains AI readiness per page. |
+| Import/processing | Local file picker, bidi-isolated filename, size/type validation and incremental text progress | No upload or OCR. Reading is independent from extraction. Show committed-page counts; never invent missing text. |
 | Reader | Original PDF, fit-width/fit-page/zoom, page input, previous/next, saved-position state, knowledge-boundary chip | Label physical location «صفحهٔ PDF: ۵ از ۲۰۰» and printed label «شمارهٔ چاپی: ۱» when known. Boundary action «تا پایان این صفحه خوانده‌ام» is distinct from navigation. Show «ذخیره شد» only after persistence acknowledgement. |
 | Companion | Heading «همراه مطالعه», known-boundary label, 2-row expandable question input, short answer, citations, «بیشتر بگو» | Starts collapsed/quiet; no unsolicited messages. Submit on button or Ctrl/Command+Enter; Enter permits a newline and respects composition. Pending: «در حال بررسی بخش‌های خوانده‌شده…» with cancel. Empty evidence: «در بخش تأییدشده، پاسخ روشنی پیدا نکردم.» |
 | Character notes | Only already introduced names, short progressive facts and relationships, source chips | «تا محدودهٔ تأییدشده». No silhouettes/name placeholders hinting at undiscovered characters. Separate quoted facts from uncertain interpretations; each has provenance. |
@@ -76,7 +86,7 @@ Every toggle has on/off/disabled/focus states. Every async action has idle/pendi
 | Loading | Skeleton only in the pending region; reserve PDF/image aspect ratio; no shimmer when reduced motion is enabled. Keep navigation controls available for already loaded pages. |
 | Empty | Offer one useful action: import a book, confirm reading, or ask a question. Empty media is a neutral surface, never a fake generated sample. |
 | Invalid/encrypted/damaged PDF | Explain «این PDF قابل باز کردن نیست.» Unsupported password-protected files receive specific guidance to import an unlocked copy; do not repeatedly parse. Preserve other books. |
-| Poor extraction | «متن این صفحه قابل اعتماد نیست؛ پاسخ‌گویی برای این بخش متوقف است.» Reading remains possible; retry/OCR is explicit, never substituted silently. |
+| Poor/failed extraction | Reading remains possible. Explain failure or absent accessible text in the selected UI language and offer retry/regenerate. Never fabricate text or suggest OCR. |
 | Provider failure or budget limit | In the companion/media surface, explain «همراه فعلاً در دسترس نیست؛ مطالعه ادامه دارد.» Offer retry when eligible. Keep the question locally pending without silently replaying paid calls. |
 | Offline | «آفلاین هستید». Continue with available local/cached PDF bytes; uncached pages show retry. AI submission disabled with explanation. No claim that a closed app or evicted local book works offline. |
 | Progress save failure | «جای مطالعه ذخیره نشد» with retry; preserve the local pending position and distinguish local save from server sync. Lowering `K` hides later content locally immediately; AI stays disabled until server confirmation. |
@@ -88,7 +98,7 @@ Every toggle has on/off/disabled/focus states. Every async action has idle/pendi
 
 Use semantic buttons, labels, landmarks, headings, and native controls. Provide a skip-to-book link. Keep tab order logical; citation navigation moves focus to the target page/source and provides a return action. Modal settings/deletion dialogs trap focus and restore it to the invoker; ordinary expandable panels do not trap focus. Escape closes optional overlays, not the book. Page shortcuts apply only outside editable fields and have discoverable labels; do not hijack browser shortcuts.
 
-Use polite live status announcements for page load/job completion; never announce each generated token or automatically focus an arriving answer. Phase 1 uses canvas-only page rendering with localized accessible page names; selectable text and document reading order are not implemented. This is not a claim of accessible PDF reading. Future text-layer/tagged-PDF access must be evaluated separately; OCR alone does not ensure usable reading order. Source navigation belongs to later phases.
+Use polite live status announcements for page load/extraction completion. The PDF remains canvas-only with localized accessible names. The Phase 2 panel exposes selectable extracted text and page-level source navigation but does not guarantee correct document reading order or full PDF accessibility. Screen-reader behavior needs separate evaluation.
 
 Honor reduced motion: no animated scrolling, fades, parallax, or crossfades when requested; instant scene changes and volume changes are sufficient. Otherwise a single short 120–180 ms panel transition and a 1–2 s audio crossfade are proposed. Audio never carries essential information alone; illustration alt text follows the same spoiler boundary as the image. Volume is user-controlled, and pausing works immediately.
 

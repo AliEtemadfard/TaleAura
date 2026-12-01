@@ -1,6 +1,6 @@
 # Product definition
 
-Status: **Phase 1 implementation delivered; browser acceptance NOT TESTED, 2026-12-01**. Requirements marked Confirmed include the Phase 1 amendments: a bilingual interface and no knowledge-boundary controls in this phase. Local reader code exists and builds; later AI/backend requirements and numerical quality targets remain Proposed. See [README](../README.md) for executable commands and verification limits.
+Status: **Phase 2 local extraction/source mapping implemented, 2026-12-01**. Confirmed amendments: supported PDFs contain accessible text; no OCR, backend or Phase 2A/2B split; bilingual UI remains; no knowledge-confirmation controls in Phase 2. CLI evidence and untested browser behavior are distinguished below. Phase 3 companion work is upcoming, not implemented. See [README](../README.md) for commands.
 
 ## Audience and value
 
@@ -14,10 +14,10 @@ The value proposition is a quiet reading space with a companion anchored to the 
 | --- | --- | --- |
 | R01 | Persian PDFs only | Import accepts valid PDFs and rejects other formats with guidance in the selected interface language. A PDF signature/parser check complements extension/MIME checks. Non-Persian content is outside supported quality guarantees. |
 | R02 | Bilingual Persian/English interface; future companion conversations in Persian | Persian is the default with RTL; English uses LTR. Persist language and preserve the open book/page during switching. Centralized stable translation keys cover controls, errors, settings and accessible labels. Never translate or restyle PDF content. |
-| R03 | Original PDF pages; extracted text connected to them | Reading uses the original PDF rendering; a source reference opens the correct PDF page and highlights its span where coordinates exist. Font settings affect interface text only. |
-| R04 | Text PDFs first; plan scanned and mixed PDFs with Persian OCR | Extraction classifies each page; scanned pages remain readable immediately and show unavailable AI status until OCR passes quality checks in Phase 2. |
+| R03 | Original PDF pages; extracted text connected to them | Reading retains the original PDF. Text-block source buttons navigate/focus its physical page; raw items/spans/coordinates remain traceable. Precise visual highlighting is not implemented. |
+| R04 | All supported PDFs already contain accessible text | Extract with PDF.js only; no OCR or scanned-document processing. A page without accessible text gets an honest empty state; missing content is never invented. |
 | R05 | Mobile and desktop | Core journeys pass at 360 px and 1440 px viewport widths, plus keyboard and phone zoom checks; PDF pan/zoom never creates horizontal scrolling in the surrounding interface. |
-| R06 | Progress between sessions | Reopening a book restores `V`, zoom/fit preference, `K`, and `F` independently. Phase 1 persists on the same browser; server-backed persistence is introduced in Phase 2. Cross-device support needs separate conflict verification before it is claimed. |
+| R06 | Progress between sessions | Retain PDF bytes, view/zoom, language and separate `K/F` locally. Reuse saved extraction pages and resume unfinished ones on reopening. Browser restart/storage behavior remains NOT TESTED. Server persistence and synchronization are future decisions. |
 | R07 | Illustrations and audio independently optional | Four combinations (both off, either on, both on) work. Both default off; disabling one stops its work/playback without changing the other. |
 | R08 | AI must not block reading | A timeout, disconnected worker, failed extraction, or exhausted AI budget leaves PDF navigation usable. Pending AI never overlays or locks the book. |
 | R09 | Brief, friendly grounded companion | Default response is 1–3 short Persian sentences, usually at most 80 Persian words, with at least one valid source per factual book claim; expansion is explicit. Unsupported claims receive an abstention. |
@@ -30,20 +30,21 @@ The [spoiler policy](spoiler-policy.md) is authoritative. `V` is the currently v
 
 **Proposed default:** the reader explicitly confirms the end of a page with «تا پایان این صفحه خوانده‌ام». A jump ahead offers «خواندن همهٔ صفحه‌های قبل را تأیید می‌کنید؟» before extending the contiguous prefix. The reader can lower `K` with «محدودهٔ دانسته‌ها را اصلاح کن». `F` is history, never permission to reveal later information. All optional features inherit the same boundary. This reduces risk; pretrained models can still know famous novels, so absolute spoiler prevention is not promised.
 
-**Phase 1 amendment:** the preceding confirmation/correction controls are future behavior, to be introduced in Phase 2 before the companion. Phase 1 persists compatible `K/F` fields at the start position and updates `V` only. It has no boundary chip, AI/media controls, retrieval or extracted text.
+**Phase 2 amendment:** confirmation/correction controls remain future behavior to design before the Phase 3 companion. Phases 1–2 persist compatible `K/F` fields independently. Extraction completion, source jumps and opening the text panel never confirm reading. Whole-document extraction is internal preparation; the text-inspection panel is explicit access to the user's own PDF content, not an AI answer.
 
 ## Journeys
 
-1. **Import and begin (Phase 1):** choose «افزودن PDF» / “Add PDF”, validate/import locally, then open from the library. Existing books remain available during an import or individual failure. Scanned pages render visually. Upload/extraction/OCR stages and their explanatory copy begin in Phase 2; no AI placeholder is displayed now.
+1. **Import and begin:** choose «افزودن PDF» / “Add PDF”, validate/import locally, then open from the library. Reading stays independent from text processing. Supported files contain text; an empty extraction page is identified without proposing OCR. There are no uploads or AI placeholders.
 2. **Read and return (Phase 1):** navigate pages, enter a physical PDF page number, zoom or fit to width, leave, and reopen at saved `V`. Reload returns to the library. Both languages preserve the open book/page when switched. Persistence errors offer save retry. Viewing a later page keeps `K/F` unchanged; no confirmation action exists yet.
-3. **Ask briefly:** expand the marginal companion and ask «چرا لیلا به ایستگاه برگشت؟». Receive a short answer using only allowed sources; «بیشتر بگو» expands within the same boundary. «نمایش منبع» moves to evidence; «بازگشت به مطالعه» restores the previous viewing position without changing knowledge.
-4. **Recall a character:** open «یادداشت شخصیت‌ها» for names already introduced before `K`; read a progressive note with dated source evidence, not a whole-book biography. An unintroduced name is neither suggested nor confirmed.
-5. **See or hear a scene:** independently enable illustrations or audio. A scene must be grounded in confirmed text at/before the viewed position, never in the unread currently open page. If no eligible scene exists, remain empty/silent. Mobile artwork is collapsible. Audio requires an initial play gesture.
-6. **Correct and recover:** lower `K`; clear visible later companion/history/media content immediately, cancel pending outputs, and reload eligible notes. A provider failure offers retry without losing the reading position. A replacement PDF is a new document and cannot silently inherit sources/progress.
+3. **Inspect text (Phase 2):** open «متن کتاب» / “Book text” below the PDF; inspect current-page raw or normalized blocks, saved-page progress and optional printed PDF label. «نمایش صفحهٔ اصلی» / “Show original page” focuses the original page. Retry failed pages or regenerate a new extraction generation. Closing the reader pauses work; reopening resumes it. Extraction starts when a book is opened, even if the secondary panel remains collapsed.
+4. **Ask briefly (Phase 3 proposal):** ask «چرا لیلا به ایستگاه برگشت؟». Receive a short source-grounded response only after knowledge-boundary controls and policy enforcement exist. There is no companion yet.
+5. **Recall a character (future):** open «یادداشت شخصیت‌ها» for names already introduced before `K`; read a progressive note with dated source evidence, not a whole-book biography. An unintroduced name is neither suggested nor confirmed.
+6. **See or hear a scene (future):** independently enable illustrations or audio. A scene must be grounded in confirmed text at/before the viewed position, never in the unread currently open page. If no eligible scene exists, remain empty/silent. Mobile artwork is collapsible. Audio requires an initial play gesture.
+7. **Correct and recover (future AI boundary):** lower `K`; clear visible later companion/history/media content immediately, cancel pending outputs, and reload eligible notes. A provider failure offers retry without losing the reading position. A replacement PDF is a new document and cannot silently inherit sources/progress.
 
 ## Scope and sequence
 
-The [roadmap](roadmap.md) defines phases 0–7. Phase 1 delivers an original-page reader with local persistence and a bilingual interface. Phase 2 adds backend book storage, persistent records, extraction/mapping, evaluated Persian OCR and explicit boundary controls before AI use. Phase 3 adds grounded companion answers; Phase 4 progressive character/story memory; Phase 5 illustrations; Phase 6 adaptive audio followed by dedicated music generation; Phase 7 deployment hardening and portfolio evidence. Journeys 3–6 above describe later phases, not implemented Phase 1 features.
+The [roadmap](roadmap.md) defines phases 0–7. Phase 1 provides the original-page bilingual local reader. Phase 2 adds incremental local native-text extraction, normalization/source mapping and a compact text panel. Phase 3 is the upcoming grounded companion and must first settle confirmation controls, safe retrieval and server-side provider-key handling. Phases 4–7 retain progressive memory, illustrations, adaptive audio/dedicated music, and release reliability. No backend or knowledge controls are introduced in Phase 2.
 
 **Excluded from this plan:** EPUB/Word input, an ebook store, public/shared book libraries, social chat, a full-screen chatbot home, arbitrary web knowledge about novels, translation of book text, narration/TTS, autonomous long-form book generation, reconstructed/reflowed PDFs, and seamless multi-device offline sync. Interface localization is included. A public release, content licensing commitments, and production spending require explicit later authorization.
 
@@ -51,12 +52,12 @@ The [roadmap](roadmap.md) defines phases 0–7. Phase 1 delivers an original-pag
 
 | Decision | Proposed default and reason | Revisit by |
 | --- | --- | --- |
-| Library ownership | Private per-user books; same-browser local reader first. Never a shared global cache of book content. | Phase 2 authentication design |
-| Accounts | Loopback-only local development identity; authenticated owner sessions required before any hosted access. | Phase 2, before exposing storage |
+| Library ownership | Local browser-profile library with no shared cache or uploaded text. Owner-isolated hosted books remain a future proposal. | Before any hosted storage |
+| Accounts | No identity or authentication layer in Phase 2. Require authenticated isolation if remote private storage is introduced. | Future hosted-service design |
 | Offline | Phase 1 keeps PDF bytes in IndexedDB. Already loaded app code can read stored PDFs without remote book fetching, but reopening/reloading requires the local app server. No service worker/offline-installation promise. | Revisit after actual device/storage checks |
 | Media | Both off initially; one explicit illustration request per eligible scene; quiet licensed audio selection first. No automatic paid generation. | Phases 5–6 |
 | Costs | Proposed per-owner daily ceiling USD 2 equivalent; image/music each need separate tighter quotas. All paid calls disabled until provider and budget are explicitly enabled later. | Before Phase 3 live integration |
-| Import limits | Phase 1 implements 50 MiB, 1,000 pages and one active picker import per app instance. No claim of exhaustive PDF compatibility. | Phase 2 server enforcement and authorized real-PDF evaluation |
+| Import limits | 50 MiB, 1,000 pages and one active picker import per app instance. One extraction page is processed at a time. | Future real-PDF evaluation/service design |
 | Retention | Keep book/progress until owner deletion; failed staging uploads expire after 24 h; AI prompts not retained by app logs. Backup expiry proposed at 30 days. | Before hosted storage |
 
 ## Unresolved questions and assumptions
@@ -67,8 +68,8 @@ The [roadmap](roadmap.md) defines phases 0–7. Phase 1 delivers an original-pag
 - **Unresolved:** account provider, recovery flow, production storage/backup policy, and whether cross-device progress is needed at initial hosted release.
 - **Unresolved:** exact monthly/daily spend ceiling, licensed ambient catalog, audio rights, and acceptable generation delays. Proposed defaults are not spending authorization.
 
-These decisions do not block the local Phase 1 implementation. IndexedDB, local-only storage and bilingual UI are established; browser/device acceptance remains untested. Resolve identity/retention before Phase 2 hosted storage, model/budget before Phase 3 live calls, and media rights before Phases 5–6.
+These decisions do not block local Phase 2. IndexedDB, accessible-text input, local-only results and bilingual UI are established. Resolve identity/retention before any future hosted storage, model/budget/key handling before Phase 3 live calls, and media rights before Phases 5–6.
 
 ## Product quality and evidence
 
-Phase 1 verification covers production build/type checking, local links and source review. The Persian empty library and six-page original fixture were previously visually inspected, but the complete app reading journey, persistence in a real browser, language switching in an open book, mobile layout and failure recovery remain **NOT TESTED**. Computer Use is now prohibited by the user; no browser verification is claimed. Numerical AI/extraction gates remain future work in the [evaluation plan](spoiler-policy.md) and [roadmap](roadmap.md).
+Phase 2 uses one focused CLI extraction check on the supplied original Persian PDF, plus the production build including type checking and documentation-link review. The CLI check verifies known text, all six physical pages, original-item spans/coordinates, deterministic IDs and length-changing normalization. Browser rendering/interaction, IndexedDB migration/persistence/deletion races and responsiveness remain **NOT TESTED**. No broad PDF-quality or accessibility guarantee is inferred from this fixture. Future model gates are in the [evaluation plan](spoiler-policy.md).

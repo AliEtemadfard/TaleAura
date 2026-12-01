@@ -3,6 +3,7 @@ import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from 'pdfjs
 import { parsePage, translator, type Language, type MessageKey } from './i18n';
 import { getPdf, type Book, type View, type Zoom } from './storage';
 import { loadPdf, ReaderError } from './pdf';
+import BookTextPanel from './BookTextPanel';
 
 export default function Reader({ book, language, onBack, onView }: {
   book: Book; language: Language; onBack: () => void; onView: (id: string, view: View) => Promise<void>;
@@ -129,6 +130,11 @@ export default function Reader({ book, language, onBack, onView }: {
       <div className="page-mount" ref={mountRef} />
     </div>
     <p className="reader-footnote small">{t('settingsPdf')}</p>
+    <BookTextPanel pdf={pdf} book={book} pageIndex={page} language={language} showSource={sourcePage => {
+      setPage(sourcePage);
+      viewportRef.current?.focus();
+      viewportRef.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    }} />
     <span className="visually-hidden" role="status">{!rendering && !error ? t('pageReady', { page: number(page + 1) }) : ''}</span>
   </main>;
 }

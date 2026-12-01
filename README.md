@@ -1,64 +1,85 @@
-# ai_book
+# TaleAura / ai_book
 
-A local Persian PDF reader with a Persian/English interface. The original book is the main surface: warm paper, ink text, deep green accents, and self-hosted Vazirmatn typography. **The Living Library** remains a working creative direction, not a finalized product name.
+A local Persian PDF reader with a Persian/English interface and page-based text extraction. The original PDF remains the main reading surface. The Living Library is the working literary direction: warm paper, ink, deep green and self-hosted Vazirmatn.
 
-Source repository: [AliEtemadfard/TaleAura](https://github.com/AliEtemadfard/TaleAura), default branch `main`. The local project/package identifier remains `ai_book` / `ai-book`. Completed project changes are committed and pushed there under the user's standing instruction; source publication does not deploy the app. See [working rules](AGENTS.md) for publication and private-file exclusions.
+Source: [AliEtemadfard/TaleAura](https://github.com/AliEtemadfard/TaleAura), branch `main`. Local folder/package identifiers remain `ai_book` / `ai-book`. Completed authorized source changes are committed and pushed under the standing instruction in [AGENTS.md](AGENTS.md). Source publication does not deploy the app.
 
-**Phase 1 status: implementation and documentation delivered; browser acceptance NOT TESTED (2026-12-01).** Production build and type checking pass. The Persian empty library and original six-page fixture were previously visually inspected. The full reader smoke journey remains **NOT TESTED**; the user has prohibited Computer Use, so no UI automation is attempted. Phase 2 has not started.
+**Status: Phase 2 implementation complete; CLI extraction and production build pass (2026-12-01).** Browser rendering/interaction, IndexedDB migration/persistence/lifecycle and responsiveness remain **NOT TESTED**. Computer Use and browser/native UI automation are prohibited. Phase 3 companion work is upcoming and has not started.
 
 ## Run locally
 
-Use Node.js **20.18 or newer** and npm. From this repository root:
+Use Node.js **20.18 or newer** and npm. From the repository root:
 
 ```powershell
 npm install
 npm run dev
 ```
 
-Open the Local URL printed by Vite (normally `http://127.0.0.1:5173/`). For a production build and local preview:
+Open Vite's printed Local URL (normally `http://127.0.0.1:5173/`). Build and preview:
 
 ```powershell
 npm run build
 npm run preview
 ```
 
-The build runs TypeScript checking followed by Vite. Dev/build pre-scripts copy PDF.js CMaps, standard fonts, WASM resources, and license notices to the local public directory; the worker is bundled by Vite. No API key, account, database, or backend is needed. There is no test framework or test command. Keep a consistent host/port when checking persistence: browser storage belongs to an origin.
+The build includes TypeScript checking. Dev/build pre-scripts prepare local PDF.js CMaps/standard fonts/WASM and license notices; Vite bundles the worker. No account, key, backend or database server is needed. Use a consistent host/port: browser data belongs to an origin.
 
-## Implemented behavior
+## Read and inspect text
 
-- Add a Persian PDF, open it from the library, see its filename/page count/last viewing page, and remove it after confirmation. Exact-byte SHA-256 identity prevents duplicate imports from resetting progress.
-- Render original pages with PDF.js, previous/next controls, direct page entry (accepting Persian, Arabic or Latin digits), fit-to-width and bounded zoom. Scanned pages render visually without OCR. Invalid, damaged, password-protected and over-limit imports have localized error states.
-- Store PDF blobs, metadata and viewing position in IndexedDB. No PDF bytes are stored in localStorage. Reopening restores the last successfully rendered page and fit/zoom preference. Saving failures leave reading available with a retry action.
-- Default to Persian RTL; switch to English LTR from the header or settings. The language is stored in IndexedDB. Switching does not remount the open reader, translate the book, or alter its page layout. UI translations live in [i18n.ts](apps/web/src/i18n.ts).
-- Navigation updates only `V`. New records retain separate `K` and `F` at `(0,0)` and `boundary_revision = 0`. No knowledge-confirmation controls, extraction, AI, media controls, or generated placeholders are included.
+1. Add a supported Persian PDF containing accessible text, then open it from the library. View its original pages with previous/next, direct page entry, fit-to-width and zoom. Reopening restores the last successfully rendered page/zoom.
+2. Expand **Book text** below the PDF (Persian interface label is in the centralized translations). The compact panel shows saved-page progress and raw/normalized paragraph-like blocks for the current physical page.
+3. Use **Show original page** on a block to focus/scroll its original PDF page. Exact visual highlighting is not implemented. Printed labels appear only if the PDF supplies a page-label catalog; they are distinct from physical page indexes.
+4. Use **Retry extraction** for unfinished/failed pages or **Regenerate text** to create a fresh generation. Reading does not wait for text completion. Closing the reader pauses processing; reopening resumes from saved pages.
+5. Switch Persian RTL / English LTR from the header/settings. Language persists independently; it does not translate or restyle PDF pages or reset the open reader.
 
-## Storage and current limits
+The confirmed input assumption is **accessible-text PDFs only**. There is no OCR, scanned-document pipeline or Phase 2A/2B split. Pages without accessible text show an honest empty state; nothing is invented or silently substituted.
 
-Everything stays in this browser profile on this device. Clearing site data, private browsing, browser cleanup or quota eviction can remove the library; retain original PDFs. A denied/full store shows a localized error. Reload returns to the library; choose a book to resume its saved page. No cloud synchronization, storage export or cross-tab conflict handling is provided.
+## Extraction and source mapping
 
-Current import limits: **50 MiB and 1,000 pages**. One original page is rendered at a time; backing canvas resolution is bounded to control memory. No font or language detection guarantees are made for arbitrary PDFs. Rendering is visual/canvas-only in this phase: selectable text, PDF screen-reader reading order, printed-page-label extraction and citations are deferred. UI controls are labeled and keyboard-focusable, but full accessibility conformance is **NOT TESTED**.
+PDF.js items are retained with original strings, direction, fonts, positions, dimensions and source-array indexes. A practical single-column Persian ordering strategy assembles raw page text, synthetic whitespace markers and paragraph-like blocks. It never reverses strings or rewrites prose.
 
-Once loaded, stored bytes do not need a remote PDF server. This is not an installable/offline-cached application: reopening/reloading requires the local app server. Password-protected PDFs require an unlocked copy. Long/malformed PDF performance, storage failure recovery, mobile layout and actual browser restart persistence remain **NOT TESTED**.
+Normalized text is stored separately: conservative Yeh/Kaf conversion, Arabic presentation-form decomposition and whitespace/line-ending cleanup preserve punctuation, paragraphs, diacritics and ZWNJ. Explicit code-point maps handle changes in length; normalized offsets are never reused as raw offsets.
 
-## Verification and remaining Phase 1 work
+Every block traces to the PDF's existing SHA-256 identity, extraction/schema/engine versions, generation, zero-based physical page index, original items/spans and native transforms. Blocks never cross pages; neighboring page indexes remain explicit. IDs remain stable within a generation; regeneration intentionally expires them. See [architecture](docs/architecture.md) for exact fields and limitations.
 
-- `npm run build`: **PASS**, including type checking and worker/assets output. The final source-review fixes are included in the verification run.
-- `npm run preview -- --port 4173 --strictPort`: previously started successfully; HTTP `200` confirmed. This is server readiness, not a reader interaction test.
-- Persian library: visually inspected in Chrome, including the localized empty state and licensed UI font.
-- Original [fixture](tests/fixtures/README.md): six text-bearing pages confirmed structurally, all six independently rendered with PDF.js/native canvas and visually reviewed. This does not verify the app's reader journey.
-- Source review fixes: proportional zoom-out from narrow fit mode no longer clamps upward to 50%; zoom actions wait for a valid rendered page, and the saving indicator starts only when a persistence write begins. Browser behavior of these fixes is **NOT TESTED**.
-- Local Markdown links and bilingual/phase/boundary terminology have been checked. Product, design, architecture, spoiler policy and roadmap now distinguish implemented Phase 1 behavior from future features.
-- Remaining: a manual browser session to import/open the fixture, navigate/direct-jump/zoom/return, reload/reopen at the saved page, switch languages without losing position, inspect a mobile-sized layout, and remove the disposable fixture. Common failure UI and native screen-reader/device behavior also lack browser verification. Computer Use is prohibited; no automated substitute or runtime-success claim is made.
+## Local storage and lifecycle
 
-## Project documents
+IndexedDB version 2 preserves existing books, PDF blobs, preferences and reading state while adding extraction manifests/pages and book-instance IDs. Completed pages commit incrementally and are reused; duplicate writes use stable composite keys. Removal deletes PDF, metadata and extracted text together. Book-instance/generation guards prevent old sessions from recreating deleted or replaced results. These are implemented guards; browser migration/race behavior remains **NOT TESTED**.
+
+No PDF binaries use localStorage. Everything stays in this browser profile/device; clearing site data, private browsing or quota eviction can remove it. Keep original PDFs. Storage errors are localized with retry guidance. Reload returns to the library; no cloud sync, export or cross-tab notifications are provided.
+
+Navigation writes only V; K/F remain independent. Extraction completion, opening the text panel and source jumps never confirm reading. Whole-book preparation is not authorization to include future content in an AI response. There are no knowledge-confirmation controls or AI features in this phase.
+
+## Limits and verification
+
+- Limits remain 50 MiB and 1,000 pages. Extraction processes one page at a time with yields/current-page priority; unusual dense pages are not benchmarked for responsiveness.
+- The ordering heuristic targets ordinary horizontal single-column novels. Columns, tables, marginalia, rotated text, unusual encodings and mixed-direction fragments may be wrong. Paragraph-like blocks are not guaranteed author paragraphs; rotated/non-horizontal text gets a warning.
+- The PDF is still canvas-rendered. The text panel is selectable, but neither it nor CLI success proves correct screen-reader reading order or full accessibility.
+- The app is not offline-installable: reopening/reloading requires the local app server. No new runtime dependency or test framework was added.
+
+Focused CLI check (no UI automation):
+
+```powershell
+npm run check:extraction
+```
+
+**PASS:** the supplied original Persian PDF has 6 pages, 16 blocks and 45 mapped items; known text/page association, original-item preservation/coordinates, stable IDs, raw spans and length-changing normalization pass. The utility imports the actual mapping module through existing Vite tooling and does not log or save book contents.
+
+**PASS:** `npm run build`, including type checking. All 39 local document links and scope terminology are checked. The focused CLI utility reuses Vite's existing transpiler; no separate type-check command or test framework is used.
+
+**NOT TESTED:** browser rendering/interactions, panel mobile/desktop layout, IndexedDB upgrade/persistence/resume/deletion races, browser restarts, cross-tab behavior and responsiveness. The earlier Phase 1 Persian empty library and original fixture were visually inspected, but they do not establish these Phase 2 behaviors.
+
+## Documents and next phase
 
 | Document | Purpose |
 | --- | --- |
-| [Product](docs/product.md) | Requirements, audience, journeys, scope and open decisions |
-| [Design](docs/design.md) | Literary visual system, bilingual behavior, future screens and accessibility |
-| [Architecture](docs/architecture.md) | Implemented local layer and proposed later backend/AI boundaries |
-| [Spoiler policy](docs/spoiler-policy.md) | `V/K/F`, future authorization rules and original Persian story |
-| [Roadmap](docs/roadmap.md) | Phase 1 status and sequential phases 2-7 |
-| [Working rules](AGENTS.md) | Scope, verification and protection of secrets/private books |
+| [Product](docs/product.md) | Accessible-text input, bilingual journeys and current scope |
+| [Design](docs/design.md) | Literary interface and compact text panel |
+| [Architecture](docs/architecture.md) | Local schema, lifecycle, normalization and source contract |
+| [Spoiler policy](docs/spoiler-policy.md) | Independent V/K/F and future boundary filtering |
+| [Roadmap](docs/roadmap.md) | Delivered Phase 2 and upcoming Phase 3 |
+| [Fixture notes](tests/fixtures/README.md) | Original authorized PDF and focused evidence |
 
-Dependencies are pinned in the lockfile. Runtime license notices are preserved under [public/licenses](apps/web/public/licenses/Vazirmatn-OFL.txt) and copied into the production output. Personal PDFs, local tooling and environment files are ignored. The only permitted tracked PDF is the original reader fixture. Provider, budget, identity, hosting, media rights and retention decisions remain future work; no paid services or deployment are included.
+Phase 3 is the reading companion. It must first design explicit knowledge confirmation, K filtering, evidence-grounded answers and safe server-side key/provider handling. No backend, embeddings, provider calls, summaries, character memory, illustration/audio generation, paid APIs or deployment were added here.
+
+Dependencies stay pinned. The [Vazirmatn font notice](apps/web/public/licenses/Vazirmatn-OFL.txt) and [PDF.js notice](apps/web/public/licenses/PDFjs-LICENSE.txt) are retained in source/build output. Private PDFs, extracted novel data, local tooling, secrets, dependencies and build output are excluded from publication; the original fixture is the sole permitted tracked PDF.
