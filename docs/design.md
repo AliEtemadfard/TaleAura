@@ -1,0 +1,95 @@
+# Experience and visual design
+
+Status: **Phase 1 local library/reader/settings implemented; later surfaces proposed**. The Persian empty library was previously visually inspected. Reader interactions, language switching, mobile layouts and accessibility remain **NOT TESTED** in-browser. Computer Use is prohibited by the user. Confirmed scope is in [product](product.md).
+
+## Current Phase 1 surfaces
+
+The app implements the library, local import status/errors, original-page reader, deletion confirmation and a small reading-settings dialog. Both header and settings expose one Persian/English language switch; labels are not displayed twice. The switch persists in IndexedDB and updates the document's language/direction without remounting the open reader. Translations, tooltips, errors and accessible names share stable keys in [i18n.ts](../apps/web/src/i18n.ts).
+
+The reader has previous/next, physical-page entry, fit-to-width and zoom. Settings explain local storage and unchanged PDF typography. UI text-size controls, fit-to-page, printed page labels, boundary confirmation/correction, companion/character/media panels and usage summaries are **future proposals**, not missing Phase 1 controls. The tables below describe the longer-term design; no nonfunctional future controls appear in the current app.
+
+## Direction and hierarchy
+
+The Living Library suggests an editorial reading room: warm paper surfaces, ink text, deep green controls, restrained grain on the outer shell, and a quiet edge shadow. It is not the final product name. The original book occupies the strongest, largest surface; the companion reads like a marginal note. No oversized chat composer, neon gradient, ornamental bookshelf, persistent animation, or texture behind small text.
+
+The PDF retains its own fonts, page color, layout, and images. Interface font, font size, and surface preferences do **not** reflow or restyle PDF content. PDF zoom/fit changes scale only. A future reconstructed reading format would be a separate feature requiring a new specification.
+
+## Color tokens
+
+| Token | Value | Role |
+| --- | --- | --- |
+| `paper` | `#F7F1E5` | Main shell |
+| `surface` | `#FFFCF5` | Menus, companion, cards |
+| `ink` | `#242B25` | Primary text |
+| `muted-ink` | `#555D53` | Secondary labels; never faint placeholders |
+| `green` | `#214F3C` | Primary action, links, selected indicator |
+| `on-green` | `#FFFCF5` | Text on green |
+| `control-border` | `#7B8074` | Essential outlines and separators |
+| `wash` | `#E5EBDD` | Selected panel/background, paired with ink |
+| `error` | `#8A302B` | Error text and icon with explicit label |
+| `warning` | `#795013` | Caution and recoverable quality notices |
+| `focus` | `#155B91` | Visible focus ring |
+
+**Proposed accessibility target:** WCAG 2.2 AA for the interface: normal text at least 4.5:1, large text at least 3:1, and essential control/state boundaries at least 3:1. Test actual state combinations, not just tokens. Links have underlines; statuses include words/icons. Use an opaque 3 px focus ring with a contrasting 2 px gap; do not lower text opacity for disabled controls. The relevant standard is [WCAG 2.2](https://www.w3.org/TR/WCAG22/). No conformance claim is made for arbitrary uploaded PDF content.
+
+No dark mode is promised initially. A later dark shell must keep the original page unaltered unless the user explicitly selects a separately evaluated rendering filter.
+
+## Typography, language, and rhythm
+
+**Implemented UI font:** self-hosted Vazirmatn, regular 400, medium 500, bold 700, with a system sans-serif fallback. Arabic/Persian and Latin subsets come from the pinned Fontsource dependency. Its [OFL-1.1 notice](../apps/web/public/licenses/Vazirmatn-OFL.txt) is retained and included in build output; see the [upstream source](https://github.com/rastikerdar/vazirmatn). Review licensing again for any changed font/version. Fonts embedded in uploaded PDFs are not redistributed as UI assets.
+
+Use 16 px minimum body/control text, 14 px secondary metadata, 22–28 px screen titles, body line height 1.8, control line height 1.5. Companion prose is right aligned, never fully justified. Limit companion lines to roughly 35–55 Persian characters where space permits. UI text zoom to 200% must not hide actions.
+
+Default to `lang="fa"` / RTL; English selects `lang="en"` / LTR. Use logical CSS properties and isolate filenames/identifiers with bidi isolation. Localize displayed counts with the selected locale; page entry accepts Persian, Arabic and Latin digits. Internal PDF indexes remain machine numbers. Preserve Persian half-spaces and shaping. Navigation has translated text labels («صفحهٔ قبل» / “Previous page”, «صفحهٔ بعد» / “Next page”). Errors are localized rather than exposing raw exceptions. Switching interface language does not translate or reflow the PDF; future companion answers remain Persian.
+
+Spacing scale: 4, 8, 12, 16, 24, 32, 48 px. Cards/panels use 12 px radii; small controls 8 px. Main controls target 44×44 px minimum; generous spacing around adjacent page/audio actions. Shadows stay subtle and do not indicate clickability alone. Maximum reader shell width: 1600 px; reading column approximately 640–900 px at desktop, preserving page aspect ratio.
+
+## Responsive layout
+
+| Width | Proposed arrangement |
+| --- | --- |
+| 360–767 px | One-page PDF canvas at available width with explicit zoom/pan. Compact top bar and bottom navigation above safe-area inset. Companion, character notes, and illustration use named collapsible panels below the page; open one detailed panel at a time. Audio is a compact independent row. No panel automatically covers the book. |
+| 768–1199 px | Centered page with optional 280–320 px companion rail if adequate width remains; otherwise use the mobile panel pattern. Illustration opens a collapsible adjacent/below-book surface. |
+| 1200 px and up | Centered book, 280–320 px companion rail on inline-end (left in RTL). Optional 240–280 px illustration rail on inline-start when the book still has at least 640 px; otherwise collapse artwork below. Character notes replace companion detail in its rail. |
+
+The shell is designed to avoid horizontal scrolling; only the zoomed PDF viewport pans. Phase 1 renders one page at a time with a bounded backing canvas, rather than a continuous multi-page viewer. There are no side rails yet; current mobile controls wrap, and the library changes to one column. The longer-term rail layouts above are proposals. Responsive behavior is **NOT TESTED** in-browser. A PDF cannot promise text reflow at 320 px: provide fit-width and zoom/pan and report limitations honestly.
+
+## Screen and component specifications
+
+| Surface | Primary content and actions | Important behavior and Persian copy |
+| --- | --- | --- |
+| Library | Quiet title «کتابخانهٔ من», add-PDF action, book cards with neutral titles and saved PDF page number | «ادامهٔ مطالعه» restores `V`. Cards never show future character names or AI-derived cover spoilers. Empty: «اولین کتابت را اضافه کن.» Delete exposes what will be removed. |
+| Import/processing | File picker, filename isolated for bidi, size/type validation, upload progress; separate text/OCR/index stages | «باز کردن کتاب» becomes available once the original PDF is available. Avoid invented percentage estimates; show actual bytes/pages completed. Cancel upload separately from cancel extraction. Scanned/mixed state explains AI readiness per page. |
+| Reader | Original PDF, fit-width/fit-page/zoom, page input, previous/next, saved-position state, knowledge-boundary chip | Label physical location «صفحهٔ PDF: ۵ از ۲۰۰» and printed label «شمارهٔ چاپی: ۱» when known. Boundary action «تا پایان این صفحه خوانده‌ام» is distinct from navigation. Show «ذخیره شد» only after persistence acknowledgement. |
+| Companion | Heading «همراه مطالعه», known-boundary label, 2-row expandable question input, short answer, citations, «بیشتر بگو» | Starts collapsed/quiet; no unsolicited messages. Submit on button or Ctrl/Command+Enter; Enter permits a newline and respects composition. Pending: «در حال بررسی بخش‌های خوانده‌شده…» with cancel. Empty evidence: «در بخش تأییدشده، پاسخ روشنی پیدا نکردم.» |
+| Character notes | Only already introduced names, short progressive facts and relationships, source chips | «تا محدودهٔ تأییدشده». No silhouettes/name placeholders hinting at undiscovered characters. Separate quoted facts from uncertain interpretations; each has provenance. |
+| Illustration | Independent toggle, confirmed scene anchor, explicit request, status, collapsible image, source link and alt text | «تصویرسازی این صحنه»; generated label «تصویر تولیدشده با هوش مصنوعی». No asset before consent/request; outdated late results never replace the current scene. Disabled default says «تصویرسازی خاموش است». |
+| Audio controls | Independent enable, play/pause, volume, mute, scene label, provenance | «پخش صدای پس‌زمینه». Initial state silent; first play requires a gesture. Selected track label «موسیقی انتخاب‌شده»; prerecorded ambience «صدای ازپیش‌ضبط‌شده»; dedicated model output «موسیقی تولیدشده با هوش مصنوعی». No autoplay after reload. |
+| Settings | UI text size, PDF fit preference, motion preference, independent media settings, active boundary correction, privacy/delete actions, usage summary | «اندازهٔ نوشته‌های رابط» has explanatory copy «نوشته‌های داخل PDF تغییر نمی‌کنند.» Boundary correction previews what will be hidden. Usage shows consumed/reserved budget without requiring secret keys in the browser. |
+
+Every toggle has on/off/disabled/focus states. Every async action has idle/pending/cancelled/success/recoverable-error/terminal-error states; repeated clicks do not duplicate jobs. Disabled controls explain why via nearby text. Companion expansion and illustration panels preserve the reading anchor when opened/closed. No raw technical job identifiers appear in the main reading flow.
+
+## Cross-screen states and recovery
+
+| State | Behavior |
+| --- | --- |
+| Loading | Skeleton only in the pending region; reserve PDF/image aspect ratio; no shimmer when reduced motion is enabled. Keep navigation controls available for already loaded pages. |
+| Empty | Offer one useful action: import a book, confirm reading, or ask a question. Empty media is a neutral surface, never a fake generated sample. |
+| Invalid/encrypted/damaged PDF | Explain «این PDF قابل باز کردن نیست.» Unsupported password-protected files receive specific guidance to import an unlocked copy; do not repeatedly parse. Preserve other books. |
+| Poor extraction | «متن این صفحه قابل اعتماد نیست؛ پاسخ‌گویی برای این بخش متوقف است.» Reading remains possible; retry/OCR is explicit, never substituted silently. |
+| Provider failure or budget limit | In the companion/media surface, explain «همراه فعلاً در دسترس نیست؛ مطالعه ادامه دارد.» Offer retry when eligible. Keep the question locally pending without silently replaying paid calls. |
+| Offline | «آفلاین هستید». Continue with available local/cached PDF bytes; uncached pages show retry. AI submission disabled with explanation. No claim that a closed app or evicted local book works offline. |
+| Progress save failure | «جای مطالعه ذخیره نشد» with retry; preserve the local pending position and distinguish local save from server sync. Lowering `K` hides later content locally immediately; AI stays disabled until server confirmation. |
+| Expired session | Preserve reading position locally and show sign-in recovery outside the page. No retry loop exposing another user's data. |
+| Changed boundary/scene | Remove ineligible history, notes, images, alt text and audio immediately; cancel pending work; neutral copy «محتوا با محدودهٔ جدید هماهنگ شد». No preview of removed facts. |
+| Deleted/local storage evicted | Explain that the PDF must be selected again. Restore only if document identity matches; otherwise create a new record. |
+
+## Accessible interactions and media timing
+
+Use semantic buttons, labels, landmarks, headings, and native controls. Provide a skip-to-book link. Keep tab order logical; citation navigation moves focus to the target page/source and provides a return action. Modal settings/deletion dialogs trap focus and restore it to the invoker; ordinary expandable panels do not trap focus. Escape closes optional overlays, not the book. Page shortcuts apply only outside editable fields and have discoverable labels; do not hijack browser shortcuts.
+
+Use polite live status announcements for page load/job completion; never announce each generated token or automatically focus an arriving answer. Phase 1 uses canvas-only page rendering with localized accessible page names; selectable text and document reading order are not implemented. This is not a claim of accessible PDF reading. Future text-layer/tagged-PDF access must be evaluated separately; OCR alone does not ensure usable reading order. Source navigation belongs to later phases.
+
+Honor reduced motion: no animated scrolling, fades, parallax, or crossfades when requested; instant scene changes and volume changes are sufficient. Otherwise a single short 120–180 ms panel transition and a 1–2 s audio crossfade are proposed. Audio never carries essential information alone; illustration alt text follows the same spoiler boundary as the image. Volume is user-controlled, and pausing works immediately.
+
+Scene selection uses confirmed text no later than both `V` and `K`, defined precisely in the [spoiler policy](spoiler-policy.md). A proposed 3 s stable-view delay avoids rapid scene churn. Scene changes never cause automatic paid generation. Results for an old scene, obsolete boundary revision, disabled feature, or hidden book are not mounted/played. See [architecture](architecture.md) for stale-result checks and [roadmap](roadmap.md) for timing measurements.

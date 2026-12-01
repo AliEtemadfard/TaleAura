@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.local/
+apps/web/public/pdfjs/
+local-data/
+private/
+*.pdf
+!tests/fixtures/persian-reader.pdf
+*.log
+.DS_Store
