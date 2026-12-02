@@ -15,14 +15,14 @@ npm install
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173/`. Build and preview:
+`npm run dev` now starts the companion relay on 8787 first, then Vite on 5173. One terminal is sufficient. It checks/reuses an existing recognized TaleAura relay and never starts a duplicate or stops an unrelated listener. Normal Ctrl+C closes Vite and a relay created by this command; a separately started relay is left running. No model request is made at startup. Missing/invalid provider settings leave a disabled companion endpoint while the reader still starts. Open `http://127.0.0.1:5173/`. Build and preview:
 
 ```powershell
 npm run build
 npm run preview
 ```
 
-Preview uses `http://127.0.0.1:4173/`. Keep the same host/port for your library: IndexedDB is origin-specific. Build includes type checking. Dev/build pre-scripts prepare local PDF.js worker resources and license notices. Reading/extraction need no model or key.
+Preview uses `http://127.0.0.1:4173/` and the same automatic relay startup. Keep the same host/port for your library: IndexedDB is origin-specific. Build includes type checking. Dev/build pre-scripts prepare local PDF.js worker resources and license notices. Reading/extraction need no model or key.
 
 ## Configure the companion (NVIDIA-hosted API)
 
@@ -37,17 +37,15 @@ Copy-Item .env.example .env
 
 Set `TALEAURA_AI_PROVIDER=nvidia`, retain `TALEAURA_NVIDIA_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b`, and fill `TALEAURA_NVIDIA_API_KEY` in the ignored `.env` only. Standard `NVIDIA_API_KEY` is accepted as a server-side alias. Never use a `VITE_` variable for credentials, and do not overwrite an existing `.env`. The real local key is excluded from publication; `.env.example` stays blank.
 
-3. Run the relay and app in two terminals:
-
-```powershell
-npm run companion
-```
+3. Run the app and relay together:
 
 ```powershell
 npm run dev
 ```
 
-The relay binds to `127.0.0.1:8787`; Vite proxies `/api/companion` from port 5173 (preview 4173). Restart the relay after changing `.env`. Without settings or a running relay, localized guidance appears and reading remains available. Submission/retry rechecks availability. Key/account (401/402), permission (403), unavailable model (404), quota (429), timeout and invalid structured-answer failures have distinct safe categories; upstream bodies and keys are never displayed. An NVIDIA key cannot be used with OpenRouter settings.
+`npm run companion` remains available for an intentionally separate relay, but is no longer required in another terminal. If an old Vite-only session is still running, stop that session with Ctrl+C and run the updated command once.
+
+The relay binds to `127.0.0.1:8787`; Vite proxies `/api/companion` from port 5173 (preview 4173). Restart the managed command after changing `.env`; a separately started/reused relay must itself be restarted. Without settings or a running relay, localized guidance appears and reading remains available. Submission/retry rechecks availability. Key/account (401/402), permission (403), unavailable model (404), quota (429), timeout and invalid structured-answer failures have distinct safe categories; upstream bodies and keys are never displayed. An NVIDIA key cannot be used with OpenRouter settings.
 
 NVIDIA requests are text-only, non-streaming JSON, capped at 1,200 output tokens, with thinking disabled and no tools. Only the exact selected model is allowed. Existing K clipping, eligible history, citation/quote validation and stale-delivery checks still apply; model reasoning is never forwarded. Malformed/truncated answers are withheld rather than presented as provider/network success.
 
@@ -57,7 +55,7 @@ NVIDIA requests are text-only, non-streaming JSON, capped at 1,200 output tokens
 
 **Optional Ollama:** select `TALEAURA_AI_PROVIDER=ollama`, set an installed `TALEAURA_OLLAMA_MODEL` and optionally its loopback URL/local-proxy key. Old provider-specific `.env` files remain supported; no automatic fallback changes providers.
 
-If the page loads but `/api/companion/status` fails, Vite may be running without the companion relay: start `npm run companion` in the second terminal. A healthy local status returns only configured/provider metadata, never a key; it does not consume model quota. In the verified local setup, this missing-relay condition was corrected and both direct/proxied status returned HTTP 200 with NVIDIA configured.
+A Vite `ECONNREFUSED 127.0.0.1:8787` means no relay was listening; it is not an NVIDIA credential error. The updated dev/preview commands wait for the relay listener before starting Vite. Existing old Vite-only sessions can use a separate `npm run companion` or be restarted with the updated `npm run dev`. Status returns only the TaleAura service marker, configured flag and provider, never a key; checking it consumes no model quota. An occupied port belonging to another service fails clearly rather than being killed or silently reused.
 
 This remains a **single-user local application**. The browser owns book/K state; the local relay is not a hosted authorization service. Hosting/authentication/server-owned K and deployment remain outside Phase 3.
 
@@ -86,10 +84,11 @@ This remains a **single-user local application**. The browser owns book/K state;
 ```powershell
 npm run check:extraction
 npm run check:companion
+npm run check:dev
 npm run build
 ```
 
-**Verified:** original Persian PDF extraction (6 pages, 16 blocks, 45 mapped items), original items/coordinates/raw spans, stable IDs and length-changing normalization. Focused companion tests use synthetic text and a clearly test-only provider double: K-before-ranking/partial spans, V/F independence, other-book isolation, backward history gating, citation/quote allowlists, deferred stale delivery and actual local HTTP missing-configuration/origin checks. Remote-adapter tests use a synthetic fetch double to check the fixed API URL, server-only authorization, JSON format, free-only model restriction, zero price caps and rate-limit mapping; they never call a live provider. NVIDIA synthetic adapter checks additionally cover the exact model/non-thinking body, no leaked reasoning, wrong-provider keys, permission/model errors and truncated/malformed-answer rejection. The separate one-request live smoke is distinguished above. Production build includes type checking. No test framework was added. Local document links, UTF-8/Persian strings and publication exclusions were reviewed.
+**Verified:** original Persian PDF extraction (6 pages, 16 blocks, 45 mapped items), original items/coordinates/raw spans, stable IDs and length-changing normalization. Focused companion tests use synthetic text and a clearly test-only provider double: K-before-ranking/partial spans, V/F independence, other-book isolation, backward history gating, citation/quote allowlists, deferred stale delivery and actual local HTTP missing-configuration/origin checks. Remote-adapter tests use a synthetic fetch double to check the fixed API URL, server-only authorization, JSON format, free-only model restriction, zero price caps and rate-limit mapping; they never call a live provider. NVIDIA synthetic adapter checks additionally cover the exact model/non-thinking body, no leaked reasoning, wrong-provider keys, permission/model errors and truncated/malformed-answer rejection. The separate one-request live smoke is distinguished above. Production build includes type checking. No test framework was added. Focused `check:dev` verifies actual local relay readiness before web-process spawn, startup without credentials or with invalid configuration, reuse without duplicate/foreign-service shutdown, and cleanup of owned child/relay processes. It makes no provider request. A separate CLI smoke also started/stopped actual Vite preview, verified page/proxied status HTTP 200 and preserved the reused relay; browser interaction remains NOT TESTED. Local document links, UTF-8/Persian strings and publication exclusions were reviewed.
 
 **NOT TESTED:** browser rendering/interaction, Persian/English RTL/LTR/mobile layout, citation navigation/focus, IndexedDB upgrade/persistence/restart/deletion/cross-tab races, responsiveness, broad live-model quality, OpenRouter/Ollama access or other accounts/regions, claim-level grounding/spoilers and latency. CLI success is not browser or live-model evidence. The Phase 2 extractor remains unchanged; its reader integration is build-checked, not manually exercised.
 

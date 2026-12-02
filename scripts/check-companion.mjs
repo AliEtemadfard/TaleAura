@@ -122,7 +122,7 @@ await withServer({ provider: 'openrouter', key: 'synthetic-key' }, { fetch: asyn
   return Response.json({ choices: [{ message: { content: JSON.stringify(answerFor(request)) } }] });
 } }, async base => {
   const status = await (await fetch(base + '/api/companion/status')).json();
-  assert.deepEqual(status, { configured: true, provider: 'openrouter' });
+  assert.deepEqual(status, { service: 'taleaura-companion', configured: true, provider: 'openrouter' });
   assert.ok(!JSON.stringify(status).includes('synthetic-key'));
   const result = await (await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) })).json();
   assert.deepEqual(result.answer, answerFor(request));
@@ -145,7 +145,7 @@ await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { fetch: async (u
   return Response.json({ choices: [{ message: { content: JSON.stringify(answerFor(request)), reasoning_content: 'Never forward private reasoning' }, finish_reason: 'stop' }] });
 } }, async base => {
   const status = await (await fetch(base + '/api/companion/status')).json();
-  assert.deepEqual(status, { configured: true, provider: 'nvidia' });
+  assert.deepEqual(status, { service: 'taleaura-companion', configured: true, provider: 'nvidia' });
   const result = await (await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) })).json();
   assert.deepEqual(result.answer, answerFor(request));
   assert.ok(!JSON.stringify(result).includes('Never forward private reasoning'));

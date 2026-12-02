@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadCompanion } from './load-companion.mjs';
 
 const MAX_BODY = 100_000;
@@ -73,7 +73,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     };
     // Host checking blocks DNS rebinding; Origin + JSON blocks cross-site POSTs.
     if (!/^((127\.0\.0\.1)|(localhost)):\d+$/.test(req.headers.host || '')) return send(403, { error: 'chatUnavailable' });
-    if (req.url === '/api/companion/status' && req.method === 'GET') return send(200, { configured, provider: providerName });
+    if (req.url === '/api/companion/status' && req.method === 'GET') return send(200, { service: 'taleaura-companion', configured, provider: providerName });
     if (req.url !== '/api/companion/ask' || req.method !== 'POST') return send(404, { error: 'chatUnavailable' });
     if (!origins.has(req.headers.origin) || req.headers['content-type'] !== 'application/json') return send(403, { error: 'chatUnavailable' });
     if (!configured) return send(503, { error: 'chatSetup' });
@@ -94,12 +94,16 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try { process.loadEnvFile('.env'); } catch (error) { if (error.code !== 'ENOENT') throw new Error('Unable to read local environment configuration'); }
+export async function createConfiguredCompanionServer() {
+  try { process.loadEnvFile(fileURLToPath(new URL('../.env', import.meta.url))); } catch (error) { if (error.code !== 'ENOENT') throw new Error('Unable to read local environment configuration'); }
   // Explicit selection wins; preserve older provider-specific configurations.
   const provider = process.env.TALEAURA_AI_PROVIDER || (process.env.TALEAURA_NVIDIA_API_KEY || process.env.NVIDIA_API_KEY ? 'nvidia' : process.env.TALEAURA_OLLAMA_MODEL ? 'ollama' : process.env.TALEAURA_OPENROUTER_API_KEY ? 'openrouter' : 'nvidia');
-  const server = await createCompanionServer({ provider, url: process.env.TALEAURA_OLLAMA_URL,
+  return createCompanionServer({ provider, url: process.env.TALEAURA_OLLAMA_URL,
     model: provider === 'nvidia' ? process.env.TALEAURA_NVIDIA_MODEL : provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_MODEL : process.env.TALEAURA_OLLAMA_MODEL,
     key: provider === 'nvidia' ? process.env.TALEAURA_NVIDIA_API_KEY || process.env.NVIDIA_API_KEY : provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_API_KEY : process.env.TALEAURA_OLLAMA_API_KEY });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const server = await createConfiguredCompanionServer();
   server.listen(8787, '127.0.0.1', () => console.log('TaleAura local companion relay: 127.0.0.1:8787 (no document/request logging)'));
 }

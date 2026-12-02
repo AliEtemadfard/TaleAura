@@ -8,13 +8,14 @@
   },
   "scripts": {
     "predev": "node scripts/prepare-assets.mjs",
-    "dev": "vite --config apps/web/vite.config.ts",
+    "dev": "node scripts/dev.mjs",
     "prebuild": "node scripts/prepare-assets.mjs",
     "build": "tsc --project apps/web/tsconfig.json && vite build --config apps/web/vite.config.ts",
-    "preview": "vite preview --config apps/web/vite.config.ts",
+    "preview": "node scripts/dev.mjs --preview",
     "check:extraction": "node scripts/check-extraction.mjs",
     "companion": "node scripts/companion-server.mjs",
-    "check:companion": "node scripts/check-companion.mjs"
+    "check:companion": "node scripts/check-companion.mjs",
+    "check:dev": "node scripts/check-dev.mjs"
   },
   "dependencies": {
     "@fontsource/vazirmatn": "5.3.0",
