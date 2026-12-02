@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { loadCompanion } from './load-companion.mjs';
-import { createCompanionServer } from './companion-server.mjs';
+import { createCompanionServer, NVIDIA_MODEL } from './companion-server.mjs';
 
 const c = await loadCompanion();
 const cp = text => Array.from(text).length;
@@ -106,7 +106,7 @@ await withServer({ model: 'synthetic-provider-double' }, { provider: mockProvide
 });
 // Test the real remote adapter's HTTP envelope with fake fetch, never the network.
 await assert.rejects(createCompanionServer({ provider: 'openrouter', key: 'synthetic-key', model: 'paid/model' }), /:free model/);
-await assert.rejects(createCompanionServer({ provider: 'other' }), /Choose openrouter or ollama/);
+await assert.rejects(createCompanionServer({ provider: 'other' }), /Choose nvidia, openrouter or ollama/);
 await withServer({ provider: 'openrouter', key: 'synthetic-key' }, { fetch: async (url, options) => {
   assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions');
   assert.equal(options.headers.Authorization, 'Bearer synthetic-key');
@@ -131,5 +131,39 @@ await withServer({ provider: 'openrouter', key: 'synthetic-key', model: 'synthet
   const result = await (await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) })).json();
   assert.equal(result.error, 'chatRateLimit');
 });
-console.log('PASS: K-before-ranking including partial code-point spans; V/F and other books excluded; backward history gating; citation/quote allowlist; deferred stale delivery guards; bounded summary coverage; HTTP relay; free-only OpenRouter envelope, server-only key, missing config, rate limit and origin checks (synthetic provider/fetch only).');
+await assert.rejects(createCompanionServer({ provider: 'nvidia', model: 'some-other-model' }), /explicitly selected NVIDIA model/);
+await assert.rejects(createCompanionServer({ provider: 'openrouter', key: 'nvapi-synthetic-key' }), /NVIDIA keys require/);
+await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { fetch: async (url, options) => {
+  assert.equal(url, 'https://integrate.api.nvidia.com/v1/chat/completions');
+  assert.equal(options.headers.Authorization, 'Bearer synthetic-key');
+  const body = JSON.parse(options.body);
+  assert.equal(body.model, NVIDIA_MODEL); assert.equal(body.stream, false);
+  assert.equal(body.chat_template_kwargs.enable_thinking, false);
+  assert.deepEqual(body.response_format, { type: 'json_object' });
+  assert.equal(body.provider, undefined); assert.equal(body.plugins, undefined); assert.equal(body.tools, undefined);
+  assert.ok(!JSON.stringify(body).includes('راز_آینده'));
+  return Response.json({ choices: [{ message: { content: JSON.stringify(answerFor(request)), reasoning_content: 'Never forward private reasoning' }, finish_reason: 'stop' }] });
+} }, async base => {
+  const status = await (await fetch(base + '/api/companion/status')).json();
+  assert.deepEqual(status, { configured: true, provider: 'nvidia' });
+  const result = await (await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) })).json();
+  assert.deepEqual(result.answer, answerFor(request));
+  assert.ok(!JSON.stringify(result).includes('Never forward private reasoning'));
+});
+for (const [status, error] of [[401, 'chatCredentials'], [403, 'chatProviderDenied'], [404, 'chatModelUnavailable'], [429, 'chatRateLimit']]) {
+  await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { fetch: async () => new Response('private upstream error must never be shown', { status }) }, async base => {
+    const result = await (await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) })).json();
+    assert.equal(result.error, error); assert.ok(!JSON.stringify(result).includes('private upstream'));
+  });
+}
+for (const choice of [
+  { message: { content: 'not valid JSON' }, finish_reason: 'stop' },
+  { message: { content: JSON.stringify(answerFor(request)) }, finish_reason: 'length' },
+]) {
+  await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { fetch: async () => Response.json({ choices: [choice] }) }, async base => {
+    const result = await (await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) })).json();
+    assert.equal(result.error, 'chatInvalidAnswer'); assert.equal(result.answer, undefined);
+  });
+}
+console.log('PASS: K/source/history/delivery guards; bounded context; local HTTP relay; NVIDIA exact-model/non-thinking JSON adapter and private-reasoning exclusion; free-only OpenRouter; missing config, wrong-provider key, credential/permission/model/quota and origin errors (synthetic provider/fetch only).');
 console.log('NOT TESTED: live model quality, browser UI/RTL/LTR/navigation, IndexedDB migration/persistence and cross-tab races. No paid or live provider call was made.');

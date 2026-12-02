@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { loadCompanion } from './load-companion.mjs';
 
 const MAX_BODY = 100_000;
+export const NVIDIA_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
 async function readJson(request) {
   const chunks = []; let size = 0;
   for await (const chunk of request) {
@@ -28,9 +29,10 @@ async function boundedResponse(response) {
 // Local, single-user relay. No remote storage, arbitrary URL proxy or live test double.
 export async function createCompanionServer(config = {}, dependencies = {}) {
   const service = await loadCompanion();
-  const providerName = config.provider || (config.model ? 'ollama' : 'openrouter');
-  if (!['ollama', 'openrouter'].includes(providerName)) throw new Error('Choose openrouter or ollama');
-  const model = config.model?.trim() || (providerName === 'openrouter' ? 'openrouter/free' : '');
+  const providerName = config.provider || (config.model ? 'ollama' : 'nvidia');
+  if (!['ollama', 'openrouter', 'nvidia'].includes(providerName)) throw new Error('Choose nvidia, openrouter or ollama');
+  const model = config.model?.trim() || (providerName === 'nvidia' ? NVIDIA_MODEL : providerName === 'openrouter' ? 'openrouter/free' : '');
+  if (providerName === 'nvidia' && model !== NVIDIA_MODEL) throw new Error('Only the explicitly selected NVIDIA model is enabled');
   // This integration intentionally cannot select paid models or paid fallback.
   if (providerName === 'openrouter' && model !== 'openrouter/free' && !/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._:-]+:free$/.test(model)) throw new Error('OpenRouter requires openrouter/free or an explicit :free model');
   let endpoint;
@@ -38,24 +40,32 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
   catch { throw new Error('Use a valid loopback Ollama origin'); }
   if (!['http:', 'https:'].includes(endpoint.protocol) || !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname) || endpoint.username || endpoint.password || endpoint.pathname !== '/' || endpoint.search || endpoint.hash) throw new Error('Use a loopback Ollama origin');
   const configured = !!model && (providerName === 'ollama' || (typeof config.key === 'string' && config.key.trim().length > 0));
+  if (providerName === 'openrouter' && config.key?.startsWith('nvapi-')) throw new Error('NVIDIA keys require TALEAURA_AI_PROVIDER=nvidia');
   const origins = new Set(['http://127.0.0.1:5173', 'http://localhost:5173', 'http://127.0.0.1:4173', 'http://localhost:4173']);
   let busy = false;
   const provider = dependencies.provider || (async (messages, signal) => {
-    const remote = providerName === 'openrouter';
-    const response = await (dependencies.fetch || fetch)(remote ? 'https://openrouter.ai/api/v1/chat/completions' : new URL('/api/chat', endpoint), {
+    const remote = providerName !== 'ollama';
+    const url = providerName === 'nvidia' ? 'https://integrate.api.nvidia.com/v1/chat/completions' : providerName === 'openrouter' ? 'https://openrouter.ai/api/v1/chat/completions' : new URL('/api/chat', endpoint);
+    const body = providerName === 'ollama' ? { model, messages, stream: false, format: 'json', options: { temperature: 0.1, num_predict: 1000, num_ctx: 16384 } }
+      : { model, messages, stream: false, response_format: { type: 'json_object' }, max_tokens: 1200, temperature: 0.1,
+        ...(providerName === 'nvidia' ? { chat_template_kwargs: { enable_thinking: false } }
+          : { provider: { require_parameters: true, data_collection: 'deny', max_price: { prompt: 0, completion: 0 } } }) };
+    const response = await (dependencies.fetch || fetch)(url, {
       method: 'POST', signal, redirect: 'error', headers: { 'Content-Type': 'application/json', ...(config.key ? { Authorization: `Bearer ${config.key}` } : {}) },
-      body: JSON.stringify(remote ? { model, messages, stream: false, response_format: { type: 'json_object' }, max_tokens: 1200, temperature: 0.1,
-        provider: { require_parameters: true, data_collection: 'deny', max_price: { prompt: 0, completion: 0 } } }
-        : { model, messages, stream: false, format: 'json', options: { temperature: 0.1, num_predict: 1000, num_ctx: 16384 } }),
+      body: JSON.stringify(body),
     });
     if (!response.ok) {
       if (response.status === 429) throw new service.CompanionError('chatRateLimit');
       if (response.status === 401 || response.status === 402) throw new service.CompanionError('chatCredentials');
+      if (response.status === 403) throw new service.CompanionError('chatProviderDenied');
+      if (response.status === 404) throw new service.CompanionError('chatModelUnavailable');
       throw new Error('provider-unavailable');
     }
     const data = await boundedResponse(response);
     if (data.error) throw new Error('provider-unavailable');
-    return JSON.parse(remote ? data.choices?.[0]?.message?.content : data.message.content);
+    if (remote && data.choices?.[0]?.finish_reason === 'length') throw new service.CompanionError('chatInvalidAnswer');
+    try { return JSON.parse(remote ? data.choices?.[0]?.message?.content : data.message.content); }
+    catch { throw new service.CompanionError('chatInvalidAnswer'); }
   });
   return createServer(async (req, res) => {
     const send = (status, data) => {
@@ -78,7 +88,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
       const answer = await service.askCompanion(request, provider, controller.signal);
       send(200, { identity: request.identity, answer });
     } catch (error) {
-      const key = error instanceof service.CompanionError && ['chatInvalidAnswer', 'chatInvalidRequest', 'chatRateLimit', 'chatCredentials'].includes(error.key) ? error.key : controller.signal.aborted ? 'chatTimeout' : 'chatUnavailable';
+      const key = error instanceof service.CompanionError && ['chatInvalidAnswer', 'chatInvalidRequest', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatModelUnavailable'].includes(error.key) ? error.key : controller.signal.aborted ? 'chatTimeout' : 'chatUnavailable';
       send(key === 'chatInvalidRequest' ? 400 : 502, { error: key });
     } finally { clearTimeout(timeout); res.off('close', disconnected); busy = false; }
   });
@@ -86,10 +96,10 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try { process.loadEnvFile('.env'); } catch (error) { if (error.code !== 'ENOENT') throw new Error('Unable to read local environment configuration'); }
-  // Preserve old Ollama-only .env files; new examples default to free remote API.
-  const provider = process.env.TALEAURA_AI_PROVIDER || (process.env.TALEAURA_OLLAMA_MODEL ? 'ollama' : 'openrouter');
+  // Explicit selection wins; preserve older provider-specific configurations.
+  const provider = process.env.TALEAURA_AI_PROVIDER || (process.env.TALEAURA_NVIDIA_API_KEY || process.env.NVIDIA_API_KEY ? 'nvidia' : process.env.TALEAURA_OLLAMA_MODEL ? 'ollama' : process.env.TALEAURA_OPENROUTER_API_KEY ? 'openrouter' : 'nvidia');
   const server = await createCompanionServer({ provider, url: process.env.TALEAURA_OLLAMA_URL,
-    model: provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_MODEL : process.env.TALEAURA_OLLAMA_MODEL,
-    key: provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_API_KEY : process.env.TALEAURA_OLLAMA_API_KEY });
+    model: provider === 'nvidia' ? process.env.TALEAURA_NVIDIA_MODEL : provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_MODEL : process.env.TALEAURA_OLLAMA_MODEL,
+    key: provider === 'nvidia' ? process.env.TALEAURA_NVIDIA_API_KEY || process.env.NVIDIA_API_KEY : provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_API_KEY : process.env.TALEAURA_OLLAMA_API_KEY });
   server.listen(8787, '127.0.0.1', () => console.log('TaleAura local companion relay: 127.0.0.1:8787 (no document/request logging)'));
 }

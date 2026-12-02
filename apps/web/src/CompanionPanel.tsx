@@ -3,7 +3,7 @@ import { askCompanion, buildRequest, comparePosition, CompanionError, identityOf
 import { clearConversation, getBook, getChatState, getCompanionSnapshot, saveChatTurn, setBoundary, subscribeCompanion, type Book } from './storage';
 import { parsePage, translator, type Language, type MessageKey } from './i18n';
 
-const errorKeys = new Set<MessageKey>(['chatSetup', 'chatUnavailable', 'chatBusy', 'chatTimeout', 'chatInvalidAnswer', 'chatInvalidRequest', 'chatStale', 'chatSelectionOutside', 'chatNoText', 'chatQuestionLimit', 'chatBoundaryError', 'chatStorageError', 'chatRateLimit', 'chatCredentials']);
+const errorKeys = new Set<MessageKey>(['chatSetup', 'chatUnavailable', 'chatBusy', 'chatTimeout', 'chatInvalidAnswer', 'chatInvalidRequest', 'chatStale', 'chatSelectionOutside', 'chatNoText', 'chatQuestionLimit', 'chatBoundaryError', 'chatStorageError', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatModelUnavailable']);
 export default function CompanionPanel({ book, pageIndex, language, selection, removeSelection, showSource }: {
   book: Book; pageIndex: number; language: Language; selection: Selection | null; removeSelection: () => void; showSource: (page: number) => void;
 }) {
@@ -11,7 +11,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
   const number = (n: number) => new Intl.NumberFormat(language).format(n);
   const [state, setState] = useState<Snapshot | null>(null);
   const [configured, setConfigured] = useState<boolean | null>(null);
-  const [remoteProvider, setRemoteProvider] = useState(true);
+  const [provider, setProvider] = useState<'nvidia' | 'openrouter' | 'ollama'>('nvidia');
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState(false);
   const [issue, setIssue] = useState<MessageKey | null>(null);
@@ -46,10 +46,11 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
     try {
       const response = await fetch('/api/companion/status', { cache: 'no-store' });
       const data = await response.json();
-      if (alive.current) { setConfigured(response.ok && data.configured === true); setRemoteProvider(data.provider !== 'ollama'); }
+      if (alive.current) { setConfigured(response.ok && data.configured === true); setProvider(data.provider === 'ollama' ? 'ollama' : data.provider === 'openrouter' ? 'openrouter' : 'nvidia'); }
     } catch { if (alive.current) setConfigured(false); }
   }
   useEffect(() => {
+    alive.current = true;
     void refresh(); void checkConfiguration();
     const unsubscribe = subscribeCompanion(() => void refresh());
     return () => { alive.current = false; unsubscribe(); inFlight.current?.abort(); };
@@ -165,7 +166,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
     {boundaryBlocked && !boundaryPending && <button className="quiet-button" onClick={() => void retryBoundary()}>{t('reloadBoundary')}</button>}
     {clearPrompt && <div className="boundary-form"><p>{t('chatClearConfirm')}</p><button className="quiet-button" disabled={clearing} onClick={() => void clear()}>{t('chatConfirmClear')}</button><button className="text-button" disabled={clearing} onClick={() => setClearPrompt(false)}>{t('cancelAction')}</button></div>}
     {!hasBoundary && <p className="muted">{t('chatEmpty')}</p>}
-    {configured === false && <p className="small muted">{t(remoteProvider ? 'chatSetup' : 'chatSetupLocal')}</p>}
+    {configured === false && <p className="small muted">{t(provider === 'ollama' ? 'chatSetupLocal' : 'chatSetup')}</p>}
     {gated && <p className="small muted">{t('chatGated')}</p>}
     <div className="chat-history" aria-label={t('companion')}>
       {visible.map(turn => {
@@ -202,6 +203,6 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
     {pending && <p className="small" role="status">{t('chatLoading')}</p>}
     {issue && <p className="error-text" role="alert">{t(issue)}</p>}
     {failed && <button className="quiet-button" disabled={disabled} onClick={() => { void checkConfiguration(); void send(failed.question, failed.mode, failed.selection); }}>{t('chatRetry')}</button>}
-    <p className="small muted">{t(remoteProvider ? 'chatPrivacyRemote' : 'chatPrivacy')}</p>
+    <p className="small muted">{t(provider === 'nvidia' ? 'chatPrivacyNvidia' : provider === 'openrouter' ? 'chatPrivacyRemote' : 'chatPrivacy')}</p>
   </section>;
 }

@@ -57,7 +57,9 @@ export const en = {
   chatSetupLocal: 'The local companion is not configured. Set an installed Ollama model in .env and run the relay; see README. You can keep reading.',
   chatUnavailable: 'The companion is unavailable. Check your connection, provider access and companion relay, then retry.',
   chatRateLimit: 'The free service is at its request limit or capacity. Wait and retry later; no paid fallback is used.',
-  chatCredentials: 'Check the API key and account access in the provider dashboard. This app only uses free models; do not upgrade billing to fix this message.',
+  chatCredentials: 'Check that the API key belongs to the selected provider and that the account has access. No paid fallback or automatic billing upgrade is used.',
+  chatProviderDenied: 'The provider denied access to this model. Check API permissions, account verification and supported access in the provider dashboard. The PDF reader remains available.',
+  chatModelUnavailable: 'The configured model endpoint is unavailable or not enabled for this account. Check the exact model ID and provider access.',
   chatLoading: 'Reading the eligible passages…', chatSend: 'Send', chatInput: 'Your question about the confirmed text',
   chatPlaceholder: 'Ask about what you have read…', chatRetry: 'Retry question', chatClear: 'Clear this book’s conversation',
   chatClearConfirm: 'Clear the saved conversation for this book?', chatConfirmClear: 'Clear conversation',
@@ -79,6 +81,7 @@ export const en = {
   chatLimited: 'Limited coverage: this answer or summary covers supplied excerpts, not everything you have read.',
   chatEvidence: 'Quoted evidence', chatProvenance: 'AI response · grounded sources', chatPrivacy: 'Sending a question shares only bounded confirmed excerpts and eligible recent chat with your configured local model.',
   chatPrivacyRemote: 'Remote AI: sending a question shares bounded confirmed book excerpts, your question and eligible recent chat with OpenRouter and its selected provider. Their data policies apply. The original PDF is not uploaded.',
+  chatPrivacyNvidia: 'NVIDIA API: sending a question shares bounded confirmed excerpts, your question and eligible recent chat with NVIDIA. Its account quota and data policies apply. No PDF, image or video file is uploaded.',
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -144,7 +147,9 @@ const fa: Record<MessageKey, string> = {
   chatSetupLocal: 'همراه محلی هنوز پیکربندی نشده است. نام مدل نصب‌شدهٔ Ollama را در .env تنظیم و سرویس همراه را اجرا کنید؛ راهنما در README است. می‌توانید خواندن را ادامه دهید.',
   chatUnavailable: 'همراه در دسترس نیست. اتصال اینترنت، دسترسی به سرویس مدل و اجرای سرویس همراه را بررسی و دوباره تلاش کنید.',
   chatRateLimit: 'سهمیه یا ظرفیت سرویس رایگان پر شده است. کمی صبر کنید و دوباره تلاش کنید؛ مدل پولی جایگزین نمی‌شود.',
-  chatCredentials: 'کلید API و دسترسی حساب را در پنل سرویس بررسی کنید. برنامه فقط مدل رایگان استفاده می‌کند؛ برای رفع این پیام پرداخت را فعال نکنید.',
+  chatCredentials: 'بررسی کنید کلید API متعلق به سرویس انتخاب‌شده باشد و حساب اجازهٔ دسترسی داشته باشد. مدل پولی جایگزین یا پرداخت خودکار فعال نمی‌شود.',
+  chatProviderDenied: 'سرویس اجازهٔ دسترسی به این مدل را نداد. مجوز API، تأیید حساب و دسترسی پشتیبانی‌شده را در پنل سرویس بررسی کنید. مطالعهٔ PDF همچنان ممکن است.',
+  chatModelUnavailable: 'نشانی مدل در دسترس نیست یا برای این حساب فعال نشده است. شناسهٔ دقیق مدل و دسترسی حساب را بررسی کنید.',
   chatLoading: 'در حال بررسی بخش‌های مجاز…', chatSend: 'ارسال', chatInput: 'پرسش شما دربارهٔ متن تأییدشده',
   chatPlaceholder: 'دربارهٔ آنچه خوانده‌اید بپرسید…', chatRetry: 'تلاش دوبارهٔ پرسش', chatClear: 'پاک کردن گفت‌وگوی این کتاب',
   chatClearConfirm: 'گفت‌وگوی ذخیره‌شدهٔ این کتاب پاک شود؟', chatConfirmClear: 'پاک کردن گفت‌وگو',
@@ -167,6 +172,7 @@ const fa: Record<MessageKey, string> = {
   chatLimited: 'پوشش محدود است: این پاسخ یا خلاصه فقط بخش‌های ارسالی را پوشش می‌دهد، نه همهٔ آنچه خوانده‌اید.',
   chatEvidence: 'شاهد نقل‌شده', chatProvenance: 'پاسخ هوش مصنوعی · همراه با منبع', chatPrivacy: 'با ارسال پرسش، فقط بخش‌های محدودِ تأییدشده و گفت‌وگوی اخیرِ مجاز به مدل محلی پیکربندی‌شده فرستاده می‌شود.',
   chatPrivacyRemote: 'هوش مصنوعی اینترنتی: با ارسال پرسش، بخش‌های محدودِ تأییدشدهٔ کتاب، پرسش و گفت‌وگوی اخیرِ مجاز به OpenRouter و ارائه‌دهندهٔ منتخب آن فرستاده می‌شود و تابع سیاست دادهٔ آن‌هاست. فایل اصلی PDF آپلود نمی‌شود.',
+  chatPrivacyNvidia: 'API انویدیا: با ارسال پرسش، بخش‌های محدودِ تأییدشده، پرسش و گفت‌وگوی اخیرِ مجاز به NVIDIA فرستاده می‌شود و تابع سهمیهٔ حساب و سیاست دادهٔ آن است. فایل PDF، تصویر یا ویدیو آپلود نمی‌شود.',
 };
 
 export function translator(language: Language): Translate {

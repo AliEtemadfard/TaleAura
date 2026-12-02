@@ -35,7 +35,7 @@ export default function Reader({ book, language, onBack, onView }: {
     viewportRef.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
   }
 
-  useEffect(() => { headingRef.current?.focus(); return () => { aliveRef.current = false; }; }, []);
+  useEffect(() => { aliveRef.current = true; headingRef.current?.focus(); return () => { aliveRef.current = false; }; }, []);
   useEffect(() => { setPageInput(String(page + 1)); setRangeError(false); viewportRef.current?.scrollTo(0, 0); }, [page]);
   useEffect(() => {
     const observer = new ResizeObserver(entries => setWidth(Math.floor(entries[0].contentRect.width)));

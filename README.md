@@ -4,7 +4,7 @@ A Persian PDF reader with a Persian/English interface, local text extraction and
 
 Source: [AliEtemadfard/TaleAura](https://github.com/AliEtemadfard/TaleAura), branch `main`. Completed authorized changes are published under [AGENTS.md](AGENTS.md). Source publication is not deployment.
 
-**Status: Phase 3 implemented (2026-12-02).** **Verified:** production build, original Phase 2 extraction fixture and focused synthetic companion/provider-boundary checks. **NOT TESTED:** live-model quality, browser UI/RTL/LTR/citation navigation, IndexedDB migration/persistence and cross-tab races. Computer Use is prohibited. No live/paid model call or deployment was performed.
+**Status: Phase 3 implemented (2026-12-02).** **Verified:** production build, original Phase 2 extraction fixture and focused synthetic companion/provider-boundary checks. **NOT TESTED:** live-model quality, browser UI/RTL/LTR/citation navigation, IndexedDB migration/persistence and cross-tab races. Computer Use is prohibited. One explicitly authorized NVIDIA live smoke passed using synthetic text; no paid upgrade or deployment was performed.
 
 ## Run locally
 
@@ -24,18 +24,18 @@ npm run preview
 
 Preview uses `http://127.0.0.1:4173/`. Keep the same host/port for your library: IndexedDB is origin-specific. Build includes type checking. Dev/build pre-scripts prepare local PDF.js worker resources and license notices. Reading/extraction need no model or key.
 
-## Configure the companion (free API, no Ollama installation)
+## Configure the companion (NVIDIA-hosted API)
 
-**Confirmed amendment:** use a free remote API without installing a local model. **Proposed choice, implemented:** OpenRouter with `openrouter/free`, through the existing local relay. The [official free router](https://openrouter.ai/docs/guides/routing/routers/free-router) selects an available free model supporting the requested features. Model selection/Persian quality can vary; this is not a benchmarked model recommendation. [Free usage limits](https://openrouter.ai/docs/api/reference/limits) and capacity apply; do not assume unlimited service or account/region availability.
+**Confirmed:** use NVIDIA Build model `nvidia/nemotron-3.5-super-vl-120b-a12b`. The relay calls the fixed `https://integrate.api.nvidia.com/v1/chat/completions` endpoint; no local model installation or GPU is needed. See the [official model API](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/apireference). The hosted development endpoint has account quotas; it is not an unlimited production-service promise. No billing upgrade or alternate-model/provider fallback is enabled.
 
-1. Create an OpenRouter account and [API key](https://openrouter.ai/settings/keys). Keep the key private: do not paste it into chat, source code or `.env.example`. No purchase or paid model is required by this integration.
-2. If `.env` does not already exist, copy the example, then edit **`.env`**, not `.env.example`:
+1. Sign in at [NVIDIA Build API Keys](https://build.nvidia.com/settings/api-keys), complete account verification and generate a key. Keep it private; do not paste it into source code, `.env.example`, screenshots or logs.
+2. If `.env` does not already exist, copy the example and edit **`.env`**, not `.env.example`:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Keep `TALEAURA_AI_PROVIDER=openrouter` and `TALEAURA_OPENROUTER_MODEL=openrouter/free`. Fill `TALEAURA_OPENROUTER_API_KEY` only in the ignored `.env`. Never use a `VITE_` variable for credentials. The key stays in the Node relay; the browser receives only configuration availability/provider name. Do not overwrite an existing `.env` when updating settings.
+Set `TALEAURA_AI_PROVIDER=nvidia`, retain `TALEAURA_NVIDIA_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b`, and fill `TALEAURA_NVIDIA_API_KEY` in the ignored `.env` only. Standard `NVIDIA_API_KEY` is accepted as a server-side alias. Never use a `VITE_` variable for credentials, and do not overwrite an existing `.env`. The real local key is excluded from publication; `.env.example` stays blank.
 
 3. Run the relay and app in two terminals:
 
@@ -47,13 +47,17 @@ npm run companion
 npm run dev
 ```
 
-The relay binds to `127.0.0.1:8787`; Vite proxies `/api/companion`. Restart the relay after changing `.env`. No model download/GPU/Ollama installation is needed for OpenRouter. Without a key or running relay, localized guidance appears and reading remains available. Submission/retry rechecks availability; no page reload is required after starting the relay.
+The relay binds to `127.0.0.1:8787`; Vite proxies `/api/companion` from port 5173 (preview 4173). Restart the relay after changing `.env`. Without settings or a running relay, localized guidance appears and reading remains available. Submission/retry rechecks availability. Key/account (401/402), permission (403), unavailable model (404), quota (429), timeout and invalid structured-answer failures have distinct safe categories; upstream bodies and keys are never displayed. An NVIDIA key cannot be used with OpenRouter settings.
 
-**Free-only enforcement:** the relay accepts only `openrouter/free` or an explicit available `vendor/model:free` ID, sends zero prompt/completion price caps, and never configures a paid fallback, web/plugin tool or automatic retry. Rate limits get a localized wait/retry message. Never enable billing to work around an application error; service availability is not guaranteed. The API endpoint is fixed HTTPS, not a browser-supplied proxy URL.
+NVIDIA requests are text-only, non-streaming JSON, capped at 1,200 output tokens, with thinking disabled and no tools. Only the exact selected model is allowed. Existing K clipping, eligible history, citation/quote validation and stale-delivery checks still apply; model reasoning is never forwarded. Malformed/truncated answers are withheld rather than presented as provider/network success.
 
-**Remote data:** only K-bounded excerpts, the current question and eligible recent chat are sent to OpenRouter and its selected provider; no PDF file is uploaded. The UI discloses this. Routing requests `data_collection: deny` and parameter support; restrictive privacy filtering may leave no endpoint. This is not a zero-retention guarantee: [OpenRouter/provider policies](https://openrouter.ai/docs/guides/privacy/data-collection) and account settings still apply. No account key, live inference, regional availability or model quality was tested; checks use synthetic fetch/provider doubles.
+**Remote data:** only K-bounded excerpts, the current question and eligible recent chat are sent to NVIDIA. No PDF, image or video file is uploaded; Phase 2 extraction stays local and no OCR is added. The UI discloses the selected provider, and its account/data policies apply. A live CLI smoke using one tiny original synthetic Persian passage returned HTTP 200 and a validated supplied citation/quote on 2026-12-02. This verifies that one request worked, not corpus-wide Persian quality, spoiler immunity, quota duration, browser behavior or a latency benchmark. No live novel text or credential was logged/committed.
 
-**Optional Ollama:** to keep inference local, set `TALEAURA_AI_PROVIDER=ollama`, set `TALEAURA_OLLAMA_MODEL` to an already installed model and optionally configure the loopback `TALEAURA_OLLAMA_URL`/local-proxy key. Old Ollama-only `.env` files remain supported when no provider selector is present. No automatic fallback sends local prompts to a remote provider.
+**Optional OpenRouter:** select `TALEAURA_AI_PROVIDER=openrouter`, set its separate API key and `TALEAURA_OPENROUTER_MODEL=openrouter/free` (or an available explicit `vendor/model:free`). Only free routes are accepted, with zero prompt/completion price caps, parameter support and `data_collection:deny`; no paid fallback. The [free router](https://openrouter.ai/docs/guides/routing/routers/free-router), [limits](https://openrouter.ai/docs/api/reference/limits) and [data policies](https://openrouter.ai/docs/guides/privacy/data-collection) apply; restrictive filtering can leave no endpoint. Do not put an NVIDIA key into the OpenRouter field.
+
+**Optional Ollama:** select `TALEAURA_AI_PROVIDER=ollama`, set an installed `TALEAURA_OLLAMA_MODEL` and optionally its loopback URL/local-proxy key. Old provider-specific `.env` files remain supported; no automatic fallback changes providers.
+
+If the page loads but `/api/companion/status` fails, Vite may be running without the companion relay: start `npm run companion` in the second terminal. A healthy local status returns only configured/provider metadata, never a key; it does not consume model quota. In the verified local setup, this missing-relay condition was corrected and both direct/proxied status returned HTTP 200 with NVIDIA configured.
 
 This remains a **single-user local application**. The browser owns book/K state; the local relay is not a hosted authorization service. Hosting/authentication/server-owned K and deployment remain outside Phase 3.
 
@@ -85,9 +89,9 @@ npm run check:companion
 npm run build
 ```
 
-**Verified:** original Persian PDF extraction (6 pages, 16 blocks, 45 mapped items), original items/coordinates/raw spans, stable IDs and length-changing normalization. Focused companion tests use synthetic text and a clearly test-only provider double: K-before-ranking/partial spans, V/F independence, other-book isolation, backward history gating, citation/quote allowlists, deferred stale delivery and actual local HTTP missing-configuration/origin checks. Remote-adapter tests use a synthetic fetch double to check the fixed API URL, server-only authorization, JSON format, free-only model restriction, zero price caps and rate-limit mapping; they never call a live provider. Production build includes type checking. No test framework was added. Local document links, UTF-8/Persian strings and publication exclusions were reviewed.
+**Verified:** original Persian PDF extraction (6 pages, 16 blocks, 45 mapped items), original items/coordinates/raw spans, stable IDs and length-changing normalization. Focused companion tests use synthetic text and a clearly test-only provider double: K-before-ranking/partial spans, V/F independence, other-book isolation, backward history gating, citation/quote allowlists, deferred stale delivery and actual local HTTP missing-configuration/origin checks. Remote-adapter tests use a synthetic fetch double to check the fixed API URL, server-only authorization, JSON format, free-only model restriction, zero price caps and rate-limit mapping; they never call a live provider. NVIDIA synthetic adapter checks additionally cover the exact model/non-thinking body, no leaked reasoning, wrong-provider keys, permission/model errors and truncated/malformed-answer rejection. The separate one-request live smoke is distinguished above. Production build includes type checking. No test framework was added. Local document links, UTF-8/Persian strings and publication exclusions were reviewed.
 
-**NOT TESTED:** browser rendering/interaction, Persian/English RTL/LTR/mobile layout, citation navigation/focus, IndexedDB upgrade/persistence/restart/deletion/cross-tab races, responsiveness, real OpenRouter/Ollama model quality or account/region access, claim-level grounding/spoilers and latency. CLI success is not browser or live-model evidence. The Phase 2 extractor remains unchanged; its reader integration is build-checked, not manually exercised.
+**NOT TESTED:** browser rendering/interaction, Persian/English RTL/LTR/mobile layout, citation navigation/focus, IndexedDB upgrade/persistence/restart/deletion/cross-tab races, responsiveness, broad live-model quality, OpenRouter/Ollama access or other accounts/regions, claim-level grounding/spoilers and latency. CLI success is not browser or live-model evidence. The Phase 2 extractor remains unchanged; its reader integration is build-checked, not manually exercised.
 
 ## Documents
 
