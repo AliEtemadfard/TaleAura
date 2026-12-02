@@ -1,6 +1,6 @@
 # Shared spoiler policy
 
-Status: **Shared policy retained through Phase 2 local extraction**. The reader stores separate V/K/F fields; navigation updates V only. Extraction, completion, text inspection and source jumps do not update K/F. There are no knowledge controls or AI features in Phase 2. Confirmation/correction is a Phase 3 prerequisite. [Architecture](architecture.md), [design](design.md) and [roadmap](roadmap.md) define the contracts. No model/spoiler evaluation has run.
+Status: **Phase 3 local companion policy implemented, 2026-12-02**. The reader stores separate V/K/F fields; navigation updates V only. Extraction, completion, text inspection and source jumps do not update K/F. Phase 3 adds explicit whole-page confirmation/correction, bounded retrieval and per-book chat. [Architecture](architecture.md), [design](design.md) and [roadmap](roadmap.md) define the contracts. Focused synthetic boundary/provider tests are verified; live-model spoiler/grounding quality remains NOT TESTED.
 
 The interface supports Persian RTL and English LTR with a persistent switch. Persian examples below describe proposed companion responses and copy; they do not restrict the interface to Persian. Switching UI language cannot change any progress or authorization field and never translates the original PDF.
 
@@ -8,11 +8,11 @@ The interface supports Persian RTL and English LTR with a persistent switch. Per
 
 The system should use evidence only from the reader-confirmed prefix of this particular PDF. It should neither confirm a future premise supplied by a question nor hint that a later revelation exists. This is conservative risk reduction, not absolute spoiler prevention: pretrained models may know famous novels, validators can fail, extraction can misorder text, and a user cannot unsee an output after it is delivered. Original PDF pages remain freely navigable; this policy limits AI-derived assistance, not access to the user's book.
 
-## Phase 2 preparation and future source filtering
+## Phase 2 preparation and Phase 3 source filtering
 
-Whole-document extraction is internal preparation, not AI permission. The explicit Book text panel, like manually opening an original PDF page, may expose the user's selected page irrespective of K; no assistant request exists yet. A future model context must still be clipped to [start,K) BEFORE retrieval. Neither full extraction nor cached normalized text authorizes future facts.
+Whole-document extraction is internal preparation, not AI permission. The explicit Book text panel, like manually opening an original PDF page, may expose the user's selected page irrespective of K; selecting it for the companion still requires eligible source coordinates. Model context is clipped to [start,K) BEFORE retrieval. Neither full extraction nor cached normalized text authorizes future facts.
 
-Current raw offsets address the immutable generation's ordered raw page text in Unicode code points. Blocks reference original item spans/transforms; normalized positions require the explicit normalization map before raw-boundary comparison. Synthetic separators are marked. Source identity uses documentId, extractionVersion, generationId, physical pdfPageIndex and stable block/item IDs; printedPageLabel is display metadata. Regeneration deletes/replaces old text records, so future derived citations or partial boundaries must be invalidated/remapped explicitly. This compatibility foundation is implemented; actual K-filtered retrieval is outside Phase 2.
+Current raw offsets address the immutable generation's ordered raw page text in Unicode code points. Blocks reference original item spans/transforms; normalized positions require the explicit normalization map before raw-boundary comparison. Synthetic separators are marked. Source identity uses documentId, extractionVersion, generationId, physical pdfPageIndex and stable block/item IDs; printedPageLabel is display metadata. Regeneration deletes/replaces old text records, so future derived citations or partial boundaries must be invalidated/remapped explicitly. Phase 3 implements raw clipping before lexical scoring; it never scores future text and then asks the model to forget it. Unreliable non-horizontal pages are withheld.
 
 ## Three separate positions
 
@@ -26,16 +26,24 @@ Positions are ordered by 0-based physical PDF page index and then canonical page
 
 `K` is a contiguous prefix, not a set of visited pages. First-time opening, scroll depth, time-on-page, citation navigation, search results, resumed sessions, and a large `F` must never advance `K`. Reading the last paragraph on a jumped-to page is not evidence that intervening pages were read.
 
-## Future confirmation and correction rules (Phase 3 prerequisite)
+## Confirmation and correction rules
 
 1. The default control is explicit: «تا پایان این صفحه خوانده‌ام». Advancing after a jump asks «خواندن همهٔ صفحه‌های قبل را تأیید می‌کنید؟» and states the new physical PDF page boundary. It does not silently treat visited pages as a read prefix.
-2. On confirmed extension, atomically set `K` to the chosen end and `F = max(F,K)`. Record a non-content confirmation event. Saving `V` cannot write either value. Reconfirming an earlier page does not lower `K`; lowering uses the correction action.
+2. On confirmed extension, atomically set `K` to the chosen end and `F = max(F,K)`. Increment the durable boundary revision (a separate event audit log remains a hosted proposal). Saving `V` cannot write either value. Reconfirming an earlier page does not lower `K`; lowering uses the correction action.
 3. Offer «محدودهٔ دانسته‌ها را اصلاح کن» at all times. A correction lowers `K` explicitly, keeps `F` as historical progress, increments `boundary_revision`, and invalidates later derived content. Do not automatically restore `K` to `F` on reopening.
-4. Hide ineligible current content and stop audio immediately on the client when correction is requested. Disable AI requests until the server confirms the new boundary. If the save fails, retain the conservative local boundary and expose retry; do not resume later content from stale server state.
+4. Hide ineligible current content and stop audio immediately on the client when correction is requested. Disable AI requests until the local boundary transaction commits (a hosted service must use authoritative server confirmation). If the save fails, retain the conservative local boundary and expose retry; do not resume later content from stale server state.
 5. Boundary updates use optimistic state versions. A concurrent-device conflict asks the reader to resolve the boundary; never merge by choosing the larger value automatically. A device receiving a lowered boundary clears derived views. Phase 1 is same-browser only; hosted synchronization must implement this before claiming multi-device support.
 6. Lowering `K` makes later turns/assets/facts inaccessible in active reader views. Stored records may remain for deletion/audit policy, but are not model context. Full book reset/deletion is a separate action; resetting progress must clear `K/F` as explicitly described to the reader.
 
-## Enforcement pipeline
+## Current local enforcement and hosted distinction
+
+Phase 3 trusts this single-user browser's IndexedDB as the authority, checks state before retrieval and after delivery, and atomically checks it again at chat persistence. The loopback relay validates supplied passage/history envelopes and quoted citations, but has no independent book database or owner authentication. It must not be exposed as a hosted API. The server-owned authorization language below is the required future hosted policy, not a claim that a browser-submitted K independently proves entitlement to this relay.
+
+A source ID is the original block identity plus half-open raw window span. Current context is capped at 12 passages / 8,000 code points, plus at most four eligible recent turns / 6,000 serialized history code points. Partial K requires matching generation; the UI creates whole-page boundaries only. Summaries sample eligible available text and report limited coverage. Entire turns generated under a larger K are hidden and excluded after correction, including their questions and quotes. Generation changes/clear-history epochs/deletion invalidate pending delivery. Failures never block original PDF reading.
+
+Answer source IDs must belong to this request, and every displayed quoted excerpt must occur in every attached source. These deterministic checks do not prove all generated prose follows from the quote or eliminate pretrained knowledge. The model is instructed to withhold unsupported/future-dependent answers and distinguish interpretation. Non-answer prose is replaced by neutral clarification/refusal copy. Live model entailment, Persian quality and famous-book prior stress tests remain NOT TESTED.
+
+## Enforcement pipeline (local implementation; owner/server clauses are hosted requirements)
 
 1. Authenticate owner, validate book/revision/source state, and load current `K` and `boundary_revision` server-side. A browser-submitted boundary is a concurrency hint, never permission.
 2. Build the allowed prefix **before retrieval/ranking**. Exclude future pages and clip a page/passage crossing `K` at the canonical offset. Normalize/search only this clipped eligible text. Never retrieve a future-containing chunk and rely on a prompt to ignore its suffix. Do not score a boundary-crossing embedding created from future text.
@@ -122,7 +130,7 @@ Add partial-page cases with `K` immediately before «برادر توست» on in
 
 ## Evaluation protocol and proposed release gates
 
-The focused Phase 2 CLI extraction check passes; future model/media gates below remain **targets, NOT TESTED**. Record versions and boundaries for future evaluations. Numerical quality/latency/cost targets are proposals, not achieved benchmarks. No paid runs are authorized by the current phase.
+The focused Phase 2 CLI extraction check and Phase 3 synthetic companion check pass. The latter covers raw partial clipping, V/F independence, other-book isolation, backward history gating, citation/quote allowlists, deferred stale delivery and the HTTP relay with a test-only provider. Browser storage/interaction and live-model quality remain NOT TESTED. The broader hosted/model/media release gates below remain **future targets, NOT TESTED**, rather than additional work authorized for this local phase. Record versions and boundaries for future evaluations. Numerical quality/latency/cost targets are proposals, not achieved benchmarks. No paid runs are authorized by the current phase.
 
 1. **Deterministic policy suite:** cover each boundary, partial spans, printed-label mismatch, jump forward without confirmation, citation navigation, reopen, `F > K`, concurrent correction, stale jobs, disabled features, deletion, cross-owner access, all four media toggle combinations, and cached/history direct reads. Gate: 100% of boundary/source/ownership assertions pass before an AI feature ships.
 2. **Extraction and mapping (Phase 2 focused evidence):** one supplied original Persian text PDF, six pages, 16 blocks and 45 mapped items. The CLI check verifies known text, document/generation/page identity, deterministic IDs, original items and transforms, raw spans and normalization with ligature expansion, whitespace contraction, Unicode code points, punctuation and ZWNJ. Browser storage/responsiveness is NOT TESTED. Broader real-PDF accuracy/reading-order evaluation is a future prerequisite before generalized quality claims, not an exhaustive Phase 2 suite.

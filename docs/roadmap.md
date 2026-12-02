@@ -1,6 +1,6 @@
 # Sequential implementation roadmap
 
-Status: **Phases 1 and 2 implemented; Phase 2 CLI extraction and build pass, 2026-12-01**. Browser acceptance remains **NOT TESTED**. Phase 3 companion work is upcoming and unimplemented. Supported PDFs contain accessible text; the former OCR plan and Phase 2A/2B split are superseded. Current authorization ends after Phase 2 publication. Computer Use is prohibited.
+Status: **Phases 1–3 implemented, 2026-12-02**. Phase 3 uses bounded lexical retrieval, explicit confirmation/correction, per-book chat and a configurable local Ollama relay. Current authorization ends after Phase 3 source publication. No live/paid model call or deployment; browser acceptance/live-model quality remain **NOT TESTED**. Accessible-text PDFs only; no OCR or Phase 2A/2B split. Computer Use is prohibited.
 
 Common contracts: [product](product.md), [design](design.md), [architecture](architecture.md), [shared spoiler policy and evaluation](spoiler-policy.md). `V` is viewing position, `K` the active confirmed boundary, `F` the historical maximum; no phase may substitute `V/F` for `K`. Stable sources use document hash, immutable extraction revision, 0-based PDF page index, code-point spans, and boxes where reliable. Printed labels are display metadata.
 
@@ -67,23 +67,21 @@ Common contracts: [product](product.md), [design](design.md), [architecture](arc
 
 ## Phase 3 — Grounded reading companion
 
-**Dependencies:** Phase 2 local source maps and versioned text. First design confirmation/correction and K-based filtering; neither exists yet. Resolve the minimum server-side key/provider boundary, privacy, identity if needed and approved budget before live calls. The former Phase 2 backend/job plan is not an implemented dependency.
+**Dependencies:** existing PDF.js reader, Phase 2 source maps/normalizer and IndexedDB. The explicit Phase 3 request supersedes the former Phase 2-only authorization and earlier broad Phase 3 evaluation proposal. No new framework, hosted database or paid API is required.
 
-**Small tasks:**
+**Implemented:**
 
-1. Define explicit knowledge confirmation/correction and raw-source K filtering, then the minimum secure server-side provider boundary. Add a language adapter and clearly test-only doubles, disabled live mode by default; enforce approved usage/idempotency/concurrency limits.
-2. Retrieve/rank only the allowed clipped prefix; build delimited evidence prompts with no full-book metadata/summary. Add structured brief/expand outputs, source allowlists, support checks and neutral abstention.
-3. Add the marginal companion and source navigation, correct focus return, pending/cancel/retry states and Persian errors. Do not stream unvalidated partial answers initially.
-4. Persist eligible conversation turns with source envelopes; implement read-time boundary checks for history, cache and job results. Lowering `K` creates fresh eligible context and immediately hides stale content.
-5. Evaluate later revelations, partial spans, prompt injection, model priors, provider outage, usage and latency using the story matrix before enabling ordinary use.
+1. Explicit contiguous-prefix whole-page confirmation and correction, preserving V and historical F. Revision-checked writes; conservative failure handling and cross-tab notification hints.
+2. Storage reads restricted to the active book/generation and pages at/before K; raw partial-page clipping before lexical ranking. Stable window IDs/raw offsets, nearby context and 8,000-code-point evidence budget. Selection cannot override K.
+3. Configurable local Ollama integration via a minimal Node loopback relay and existing Vite proxy. Credentials stay server-only; configuration missing is honest, no mock answers in the product. One concurrent call, timeout and intentional retry; no automatic billed work.
+4. Companion with Persian-default responses, explicit English requests, centralized bilingual UI, summaries/explanations/character/relationship questions, quoted evidence and validated clickable PDF/printed-label references. Summary coverage is explicit.
+5. IndexedDB v3 ordinary per-book chat (100 turns), bounded eligible recent history, stale-delivery rejection, generation/clear/deletion epochs and read-time history/citation gates. Lowering K excludes whole later turns from both display and new prompts.
 
-**Deliverables:** concise Persian companion with navigable evidence, optional bounded expansion, private history/cache, usage report and reproducible grounding/spoiler evaluation.
+**Verification:** production build including type checking; original six-page `check:extraction`; focused `check:companion` synthetic fixtures/provider doubles for K clipping (including a mid-block Unicode span), V/F independence, other-book isolation, backward history gating, source/quote allowlists, deferred book/boundary/generation/clear/deletion races and actual HTTP relay missing-configuration/origin handling. No live provider/paid calls or broad test framework.
 
-**Acceptance:** default 1–3 short sentences, generally ≤80 Persian words; every factual book claim supported by eligible sources or withheld. Future-premise questions abstain without confirming the premise. Reading remains usable during provider timeout or budget exhaustion. Proposed brief-answer p95 ≤8 s on a declared setup; slower providers are reported, not disguised. No observed future leak in the release suite; never claim an absolute guarantee.
+**Limitations / NOT TESTED:** browser rendering/interaction, Persian/English RTL/LTR, citation focus/navigation, IndexedDB migration/persistence and cross-tab races; live model quality, semantic entailment, model-prior spoilers and latency. Citation/quote validation proves provenance, not factual entailment. Lexical retrieval and sampling can miss relevant passages; extraction layout limitations carry through. The loopback relay is single-user only, without hosted authentication or independent server-owned K. Proposed historical p95/cost targets are not measurements.
 
-**Verification:** at least 40 Persian question/boundary cases, three live repetitions per case when authorized, claim-level human review; deterministic source/ownership suite; direct cache/history/source access after correction; same idempotency key twice; unknown provider outcome; provider failure and cold queue latency; at least 20-question cost reconciliation. Separate synthetic test results from live-model quality. Include famous-novel prior stress tests using authorized excerpts and report residual risk.
-
-**Exclusions:** character memory subsystem, whole-book summarization, web tools, new media features, unbounded conversation, public launch and deployment.
+**Exclusions:** OCR, embeddings/vector databases, backend book upload/storage/authentication, semantic/character memory, agents, images/audio/translation learning, live paid generation, production deployment and Phases 4–7 implementation. Larger live/human quality and hosted-ownership gates remain future release requirements, not prerequisites silently claimed as passed.
 
 ## Phase 4 — Progressive character and story memory
 

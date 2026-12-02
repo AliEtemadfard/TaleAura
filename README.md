@@ -1,85 +1,93 @@
 # TaleAura / ai_book
 
-A local Persian PDF reader with a Persian/English interface and page-based text extraction. The original PDF remains the main reading surface. The Living Library is the working literary direction: warm paper, ink, deep green and self-hosted Vazirmatn.
+A Persian PDF reader with a Persian/English interface, local text extraction and a grounded reading companion. The original PDF remains the main surface; the companion discusses only the explicitly confirmed reading prefix.
 
-Source: [AliEtemadfard/TaleAura](https://github.com/AliEtemadfard/TaleAura), branch `main`. Local folder/package identifiers remain `ai_book` / `ai-book`. Completed authorized source changes are committed and pushed under the standing instruction in [AGENTS.md](AGENTS.md). Source publication does not deploy the app.
+Source: [AliEtemadfard/TaleAura](https://github.com/AliEtemadfard/TaleAura), branch `main`. Completed authorized changes are published under [AGENTS.md](AGENTS.md). Source publication is not deployment.
 
-**Status: Phase 2 implementation complete; CLI extraction and production build pass (2026-12-01).** Browser rendering/interaction, IndexedDB migration/persistence/lifecycle and responsiveness remain **NOT TESTED**. Computer Use and browser/native UI automation are prohibited. Phase 3 companion work is upcoming and has not started.
+**Status: Phase 3 implemented (2026-12-02).** **Verified:** production build, original Phase 2 extraction fixture and focused synthetic companion/provider-boundary checks. **NOT TESTED:** live-model quality, browser UI/RTL/LTR/citation navigation, IndexedDB migration/persistence and cross-tab races. Computer Use is prohibited. No live/paid model call or deployment was performed.
 
 ## Run locally
 
-Use Node.js **20.18 or newer** and npm. From the repository root:
+Use Node.js **20.18 or newer** and npm, from this repository root:
 
 ```powershell
 npm install
 npm run dev
 ```
 
-Open Vite's printed Local URL (normally `http://127.0.0.1:5173/`). Build and preview:
+Open `http://127.0.0.1:5173/`. Build and preview:
 
 ```powershell
 npm run build
 npm run preview
 ```
 
-The build includes TypeScript checking. Dev/build pre-scripts prepare local PDF.js CMaps/standard fonts/WASM and license notices; Vite bundles the worker. No account, key, backend or database server is needed. Use a consistent host/port: browser data belongs to an origin.
+Preview uses `http://127.0.0.1:4173/`. Keep the same host/port for your library: IndexedDB is origin-specific. Build includes type checking. Dev/build pre-scripts prepare local PDF.js worker resources and license notices. Reading/extraction need no model or key.
 
-## Read and inspect text
+## Configure the companion
 
-1. Add a supported Persian PDF containing accessible text, then open it from the library. View its original pages with previous/next, direct page entry, fit-to-width and zoom. Reopening restores the last successfully rendered page/zoom.
-2. Expand **Book text** below the PDF (Persian interface label is in the centralized translations). The compact panel shows saved-page progress and raw/normalized paragraph-like blocks for the current physical page.
-3. Use **Show original page** on a block to focus/scroll its original PDF page. Exact visual highlighting is not implemented. Printed labels appear only if the PDF supplies a page-label catalog; they are distinct from physical page indexes.
-4. Use **Retry extraction** for unfinished/failed pages or **Regenerate text** to create a fresh generation. Reading does not wait for text completion. Closing the reader pauses processing; reopening resumes from saved pages.
-5. Switch Persian RTL / English LTR from the header/settings. Language persists independently; it does not translate or restyle PDF pages or reset the open reader.
+**Proposed implementation choice, implemented:** one local Ollama integration through a minimal loopback Node relay. No new framework/runtime dependency, hosted service, automatic model download or cloud provider is introduced. Use a locally installed model with adequate Persian and JSON instruction support; no specific model quality is claimed. Models with weak structured-output support can produce withheld answers.
 
-The confirmed input assumption is **accessible-text PDFs only**. There is no OCR, scanned-document pipeline or Phase 2A/2B split. Pages without accessible text show an honest empty state; nothing is invented or silently substituted.
+1. Install/run Ollama separately and make a suitable **local** model available. The [official chat API](https://docs.ollama.com/api/chat) is the integration reference. Model installation/inference was not performed during verification; no hardware/latency guarantee is made.
+2. Copy the tracked empty example and edit your untracked `.env`:
 
-## Extraction and source mapping
+```powershell
+Copy-Item .env.example .env
+```
 
-PDF.js items are retained with original strings, direction, fonts, positions, dimensions and source-array indexes. A practical single-column Persian ordering strategy assembles raw page text, synthetic whitespace markers and paragraph-like blocks. It never reverses strings or rewrites prose.
+Set `TALEAURA_OLLAMA_MODEL` to the exact installed local model name. `TALEAURA_OLLAMA_URL` defaults to `http://127.0.0.1:11434`; only loopback origins are supported. `TALEAURA_OLLAMA_API_KEY` is optional for an authenticated local proxy. Never use a `VITE_` variable for credentials. Do not select cloud-backed/billed models without separate authorization.
 
-Normalized text is stored separately: conservative Yeh/Kaf conversion, Arabic presentation-form decomposition and whitespace/line-ending cleanup preserve punctuation, paragraphs, diacritics and ZWNJ. Explicit code-point maps handle changes in length; normalized offsets are never reused as raw offsets.
+3. In a separate terminal, start the relay, then keep Vite dev or preview running:
 
-Every block traces to the PDF's existing SHA-256 identity, extraction/schema/engine versions, generation, zero-based physical page index, original items/spans and native transforms. Blocks never cross pages; neighboring page indexes remain explicit. IDs remain stable within a generation; regeneration intentionally expires them. See [architecture](docs/architecture.md) for exact fields and limitations.
+```powershell
+npm run companion
+```
 
-## Local storage and lifecycle
+The relay binds to `127.0.0.1:8787`; Vite proxies `/api/companion`. Restart the relay after changing `.env`. Without a configured model or running relay, the companion shows localized setup/error guidance and the PDF reader remains usable. No canned/test-double answer is presented as real AI. Submission/retry rechecks availability; no page reload is required after starting the relay.
 
-IndexedDB version 2 preserves existing books, PDF blobs, preferences and reading state while adding extraction manifests/pages and book-instance IDs. Completed pages commit incrementally and are reused; duplicate writes use stable composite keys. Removal deletes PDF, metadata and extracted text together. Book-instance/generation guards prevent old sessions from recreating deleted or replaced results. These are implemented guards; browser migration/race behavior remains **NOT TESTED**.
+This is a **single-user local application**. The browser owns book/K state; the relay revalidates envelopes but is not a hosted authorization service. Keep it on loopback. Hosting/authentication/server-owned K and remote processing are outside Phase 3.
 
-No PDF binaries use localStorage. Everything stays in this browser profile/device; clearing site data, private browsing or quota eviction can remove it. Keep original PDFs. Storage errors are localized with retry guidance. Reload returns to the library; no cloud sync, export or cross-tab notifications are provided.
+## Read, confirm and ask
 
-Navigation writes only V; K/F remain independent. Extraction completion, opening the text panel and source jumps never confirm reading. Whole-book preparation is not authorization to include future content in an AI response. There are no knowledge-confirmation controls or AI features in this phase.
+1. Import an accessible-text Persian PDF (50 MiB / 1,000-page limits). Read original pages using navigation, page entry, zoom and fit width. Reopening restores the last rendered view. Persian RTL / English LTR switches preserve book/page and never translate/restyle the PDF.
+2. **Book text** below the PDF shows extraction progress and current-page raw/normalized blocks. Processing is incremental; retry failed pages or regenerate a new extraction generation. Closing the reader pauses it; reopening resumes. No OCR or invented text is used.
+3. In **Reading companion**, select **I have read through this page**, then explicitly confirm that all PDF pages through it were read. New books start with K=F=(0,0). Opening pages changes only V. Confirmation sets K=(page index+1,0) and F=max(F,K). **Correct reading boundary** can lower K; enter 0 for none. F never authorizes chat. Failed corrections gate assistance until a conservative retry succeeds.
+4. Ask a question, use summary/character/relationship shortcuts, or choose **Ask about passage** on a Book text block and then **Explain this passage**. A selection beyond K or from a stale generation is rejected before inference. Names are entered by you, never suggested from unread text. Answers default to Persian, even in the English interface; explicitly ask for English when wanted.
+5. Answers show quoted evidence and clickable **PDF page** references; optional printed labels are separate. A click changes V only, with page navigation rather than exact highlighting. Interpretations are labeled; unsupported, ambiguous and future-dependent questions use neutral responses.
+6. Summary coverage states how much available confirmed text was supplied. Sampling/missing extraction can limit coverage; excerpts are never advertised as a complete summary. Provider/storage errors offer intentional retry while reading stays available.
+7. History is saved per book, up to 100 ordinary turns. Lowering K hides entire turns generated under a larger boundary and excludes them from future prompts. Clear the current book’s conversation separately. Switching books, boundary revisions, regeneration, clear-history epochs and deletion invalidate pending responses. No semantic memory or later-phase character subsystem is added.
 
-## Limits and verification
+## Grounding, storage and limits
 
-- Limits remain 50 MiB and 1,000 pages. Extraction processes one page at a time with yields/current-page priority; unusual dense pages are not benchmarked for responsiveness.
-- The ordering heuristic targets ordinary horizontal single-column novels. Columns, tables, marginalia, rotated text, unusual encodings and mixed-direction fragments may be wrong. Paragraph-like blocks are not guaranteed author paragraphs; rotated/non-horizontal text gets a warning.
-- The PDF is still canvas-rendered. The text panel is selectable, but neither it nor CLI success proves correct screen-reader reading order or full accessibility.
-- The app is not offline-installable: reopening/reloading requires the local app server. No new runtime dependency or test framework was added.
+- Retrieval reads only the active book/generation and pages at/before K. It clips raw code points before normalization/ranking, including generation-bound partial positions if present; the UI confirms whole pages only. V/F never expand eligibility.
+- Lexical matching reuses Phase 2 Persian normalization and nearby context, bounded to 12 passages / 8,000 raw code points. At most four eligible recent turns / 6,000 serialized history code points are included. No embeddings, vector database, whole-book summaries or plot-bearing file metadata are sent.
+- Each source retains document/generation, physical page, stable block/window ID and raw offsets. Unknown citation IDs and quotes absent from cited supplied passages are rejected by both client and relay. Exact quote checks establish provenance, **not semantic entailment**; pretrained knowledge/hallucinated interpretation remains a live-model evaluation limitation, not an absolute spoiler guarantee.
+- IndexedDB v3 preserves books/PDFs/preferences/V/K/F and Phase 2 extraction stores, adding per-book conversation epochs/history. Incremental extraction, instance/generation write guards and deletion cleanup are retained. Regeneration clears chat and invalidates partial offsets conservatively; original PDF bytes are unchanged. Browser migration/race behavior remains NOT TESTED.
+- PDF.js raw items/native coordinates, ordered raw text, normalized text and explicit length-changing code-point maps remain separate. Single-column ordering can fail on columns, tables, marginalia, mixed direction or unusual encodings. Non-horizontal pages are excluded from companion retrieval. Precise highlighting is not implemented.
+- The relay has one concurrent request, a 90-second provider timeout and no automatic retries. Only bounded eligible excerpts/recent chat are sent to the configured local model on submission. No document/prompt/key logging or server chat storage is added; optional credentials remain relay-only. No model HTML or external links are rendered.
+- Browser storage cleanup/private mode/quota eviction can remove the library; retain original PDFs. Reopening/reloading needs the local app server; no PWA/cloud-sync/offline-installation promise. No images, audio, OCR, translation learning, agents, paid calls or deployment.
 
-Focused CLI check (no UI automation):
+## Verification
 
 ```powershell
 npm run check:extraction
+npm run check:companion
+npm run build
 ```
 
-**PASS:** the supplied original Persian PDF has 6 pages, 16 blocks and 45 mapped items; known text/page association, original-item preservation/coordinates, stable IDs, raw spans and length-changing normalization pass. The utility imports the actual mapping module through existing Vite tooling and does not log or save book contents.
+**Verified:** original Persian PDF extraction (6 pages, 16 blocks, 45 mapped items), original items/coordinates/raw spans, stable IDs and length-changing normalization. Focused companion tests use synthetic text and a clearly test-only provider double: K-before-ranking/partial spans, V/F independence, other-book isolation, backward history gating, citation/quote allowlists, deferred stale delivery and actual local HTTP missing-configuration/origin checks. Production build includes type checking. No test framework was added. Local document links, UTF-8/Persian strings and publication exclusions were reviewed.
 
-**PASS:** `npm run build`, including type checking. All 39 local document links and scope terminology are checked. The focused CLI utility reuses Vite's existing transpiler; no separate type-check command or test framework is used.
+**NOT TESTED:** browser rendering/interaction, Persian/English RTL/LTR/mobile layout, citation navigation/focus, IndexedDB upgrade/persistence/restart/deletion/cross-tab races, responsiveness, real Ollama/model quality, claim-level grounding/spoilers and latency. CLI success is not browser or live-model evidence. The Phase 2 extractor remains unchanged; its reader integration is build-checked, not manually exercised.
 
-**NOT TESTED:** browser rendering/interactions, panel mobile/desktop layout, IndexedDB upgrade/persistence/resume/deletion races, browser restarts, cross-tab behavior and responsiveness. The earlier Phase 1 Persian empty library and original fixture were visually inspected, but they do not establish these Phase 2 behaviors.
-
-## Documents and next phase
+## Documents
 
 | Document | Purpose |
 | --- | --- |
-| [Product](docs/product.md) | Accessible-text input, bilingual journeys and current scope |
-| [Design](docs/design.md) | Literary interface and compact text panel |
-| [Architecture](docs/architecture.md) | Local schema, lifecycle, normalization and source contract |
-| [Spoiler policy](docs/spoiler-policy.md) | Independent V/K/F and future boundary filtering |
-| [Roadmap](docs/roadmap.md) | Delivered Phase 2 and upcoming Phase 3 |
-| [Fixture notes](tests/fixtures/README.md) | Original authorized PDF and focused evidence |
+| [Product](docs/product.md) | Confirmed scope and journeys |
+| [Design](docs/design.md) | Reader, text and companion surfaces |
+| [Architecture](docs/architecture.md) | Local schemas, retrieval, relay and lifecycle |
+| [Spoiler policy](docs/spoiler-policy.md) | V/K/F, enforcement and future release gates |
+| [Roadmap](docs/roadmap.md) | Delivered Phases 1–3; later phases remain planned |
+| [Fixture notes](tests/fixtures/README.md) | Original authorized extraction fixture |
 
-Phase 3 is the reading companion. It must first design explicit knowledge confirmation, K filtering, evidence-grounded answers and safe server-side key/provider handling. No backend, embeddings, provider calls, summaries, character memory, illustration/audio generation, paid APIs or deployment were added here.
-
-Dependencies stay pinned. The [Vazirmatn font notice](apps/web/public/licenses/Vazirmatn-OFL.txt) and [PDF.js notice](apps/web/public/licenses/PDFjs-LICENSE.txt) are retained in source/build output. Private PDFs, extracted novel data, local tooling, secrets, dependencies and build output are excluded from publication; the original fixture is the sole permitted tracked PDF.
+Dependencies stay pinned. [Vazirmatn notice](apps/web/public/licenses/Vazirmatn-OFL.txt) and [PDF.js notice](apps/web/public/licenses/PDFjs-LICENSE.txt) are retained. Secrets, private PDFs, extracted novels, chat, local tooling, dependencies and build output are excluded from publication; the original fixture is the sole permitted tracked PDF.

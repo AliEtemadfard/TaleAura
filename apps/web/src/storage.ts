@@ -1,4 +1,5 @@
 import { EXTRACTION_SCHEMA_VERSION, EXTRACTION_VERSION, type ExtractedPage, type ExtractionManifest } from './extraction';
+import { comparePosition, identityOf, sameRequest, type Conversation, type RequestIdentity, type Snapshot, type Turn } from './companion';
 
 export type Zoom = 'width' | number;
 export type Position = { pdf_page_index: number; offset: number };
@@ -12,20 +13,21 @@ export type Book = {
   importedAt: number;
   instanceId: string;
   lastOpenedAt: number | null;
-  reading: { V: View; K: Position; F: Position; boundary_revision: number };
+  reading: { V: View; K: Position; F: Position; boundary_revision: number; boundary_generation?: string };
 };
 
 let connection: Promise<IDBDatabase> | undefined;
 function database(): Promise<IDBDatabase> {
   if (!connection) {
     connection = new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('ai-book', 2);
+      const request = indexedDB.open('ai-book', 3);
       let blocked = false;
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains('books')) db.createObjectStore('books', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('pdfs')) db.createObjectStore('pdfs');
         if (!db.objectStoreNames.contains('preferences')) db.createObjectStore('preferences');
+        if (!db.objectStoreNames.contains('conversations')) db.createObjectStore('conversations', { keyPath: 'documentId' });
         if (!db.objectStoreNames.contains('extractions')) db.createObjectStore('extractions', { keyPath: 'documentId' });
         if (!db.objectStoreNames.contains('extractedPages')) {
           const pages = db.createObjectStore('extractedPages', { keyPath: ['documentId', 'generationId', 'pdfPageIndex'] });
@@ -80,10 +82,11 @@ export const getPdf = (id: string) => transaction<Blob | undefined>(['pdfs'], 'r
 export const addBook = (book: Book, pdf: Blob) => transaction<void>(['books', 'pdfs'], 'readwrite', tx => {
   tx.objectStore('books').add(book); tx.objectStore('pdfs').add(pdf, book.id);
 });
-export const removeBook = (id: string) => transaction<void>(['books', 'pdfs', 'extractions', 'extractedPages'], 'readwrite', tx => {
+export const removeBook = (id: string) => transaction<void>(['books', 'pdfs', 'extractions', 'extractedPages', 'conversations'], 'readwrite', tx => {
   tx.objectStore('books').delete(id); tx.objectStore('pdfs').delete(id); tx.objectStore('extractions').delete(id);
+  tx.objectStore('conversations').delete(id);
   deleteExtractedPages(tx, id);
-});
+}).then(() => notifyCompanion());
 export const saveView = (id: string, V: View) => transaction<Book>(['books'], 'readwrite', (tx, done) => {
   const store = tx.objectStore('books');
   const req = store.get(id);
@@ -112,7 +115,7 @@ function deleteExtractedPages(tx: IDBTransaction, id: string) {
 
 export type ExtractionMode = 'resume' | 'retry' | 'regenerate';
 export const beginExtraction = (book: Book, pdfjsVersion: string, mode: ExtractionMode) =>
-  transaction<ExtractionManifest | undefined>(['books', 'extractions', 'extractedPages'], 'readwrite', (tx, done) => {
+  transaction<ExtractionManifest | undefined>(['books', 'extractions', 'extractedPages', 'conversations'], 'readwrite', (tx, done) => {
     const books = tx.objectStore('books'), manifests = tx.objectStore('extractions');
     const request = books.get(book.id);
     request.onsuccess = () => {
@@ -130,6 +133,11 @@ export const beginExtraction = (book: Book, pdfjsVersion: string, mode: Extracti
           }
         } else {
           deleteExtractedPages(tx, book.id);
+          tx.objectStore('conversations').delete(book.id);
+          // Partial offsets cannot survive a generation replacement. Fail closed.
+          if (existing.reading.K.offset > 0) books.put({ ...existing, reading: { ...existing.reading,
+            K: { pdf_page_index: existing.reading.K.pdf_page_index, offset: 0 },
+            boundary_revision: existing.reading.boundary_revision + 1, boundary_generation: undefined } });
           manifest = { documentId: book.id, bookInstanceId: book.instanceId, generationId: crypto.randomUUID(),
             extractionVersion: EXTRACTION_VERSION, schemaVersion: EXTRACTION_SCHEMA_VERSION, pdfjsVersion, pageCount: book.pageCount,
             status: 'processing', completedPages: [], failedPages: [], updatedAt: Date.now() };
@@ -137,7 +145,7 @@ export const beginExtraction = (book: Book, pdfjsVersion: string, mode: Extracti
         manifests.put(manifest); done(manifest);
       };
     };
-  });
+  }).then(value => { notifyCompanion(); return value; });
 
 // Every publication and terminal-state write rechecks both the book epoch and
 // generation within the SAME transaction as the write. Deleted/reimported books
@@ -164,7 +172,7 @@ export function saveExtractedPage(manifest: ExtractionManifest, page: ExtractedP
     tx.objectStore('extractedPages').put(page);
     const completedPages = [...new Set([...current.completedPages, page.pdfPageIndex])].sort((a, b) => a - b);
     return { ...current, completedPages, failedPages: current.failedPages.filter(index => index !== page.pdfPageIndex), status: completedPages.length === current.pageCount ? 'complete' : 'processing' };
-  });
+  }).then(value => { notifyCompanion(); return value; });
 }
 export const failExtractionPage = (manifest: ExtractionManifest, page: number) => mutateExtraction(manifest, (_tx, current) => ({
   ...current, failedPages: current.completedPages.includes(page) ? current.failedPages : [...new Set([...current.failedPages, page])],
@@ -185,3 +193,92 @@ export const getExtractedPage = (documentId: string, generationId: string, pdfPa
       };
     };
   });
+
+// Notifications are hints only. Every request/delivery is checked transactionally.
+function notifyCompanion() {
+  window.dispatchEvent(new Event('taleaura-state'));
+  if (typeof BroadcastChannel !== 'undefined') { const channel = new BroadcastChannel('taleaura-state'); channel.postMessage('changed'); channel.close(); }
+}
+export function subscribeCompanion(changed: () => void) {
+  const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('taleaura-state') : null;
+  if (channel) channel.onmessage = changed;
+  window.addEventListener('taleaura-state', changed); window.addEventListener('focus', changed);
+  return () => { channel?.close(); window.removeEventListener('taleaura-state', changed); window.removeEventListener('focus', changed); };
+}
+
+function readChatState(tx: IDBTransaction, id: string, instanceId: string, done: (state: Snapshot | undefined) => void) {
+  const bookRequest = tx.objectStore('books').get(id);
+  bookRequest.onsuccess = () => {
+    const book: Book | undefined = bookRequest.result;
+    if (!book || book.instanceId !== instanceId) { done(undefined); return; }
+    const manifestRequest = tx.objectStore('extractions').get(id);
+    manifestRequest.onsuccess = () => {
+      const manifest: ExtractionManifest | undefined = manifestRequest.result;
+      if (!manifest || manifest.bookInstanceId !== instanceId) { done(undefined); return; }
+      const chatRequest = tx.objectStore('conversations').get(id);
+      chatRequest.onsuccess = () => {
+        const previous: Conversation | undefined = chatRequest.result;
+        const conversation = previous?.instanceId === instanceId ? previous : { documentId: id, instanceId, epoch: crypto.randomUUID(), turns: [] };
+        // A missing conversation gets a durable epoch before a request can start.
+        if (tx.mode === 'readwrite' && previous?.instanceId !== instanceId) tx.objectStore('conversations').put(conversation);
+        done({ book, generationId: manifest.generationId, conversation, pages: [] });
+      };
+    };
+  };
+}
+export function getChatState(book: Pick<Book, 'id' | 'instanceId'>) {
+  return transaction<Snapshot | undefined>(['books', 'extractions', 'conversations'], 'readwrite', (tx, done) => readChatState(tx, book.id, book.instanceId, done));
+}
+export function getCompanionSnapshot(book: Book) {
+  return transaction<Snapshot | undefined>(['books', 'extractions', 'conversations', 'extractedPages'], 'readwrite', (tx, done) => {
+    readChatState(tx, book.id, book.instanceId, state => {
+      if (!state) { done(undefined); return; }
+      const K = state.book.reading.K;
+      const last = K.pdf_page_index - (K.offset === 0 ? 1 : 0);
+      if (last < 0) { done(state); return; }
+      // No page beyond K is even read from storage for retrieval.
+      const range = IDBKeyRange.bound([book.id, state.generationId, 0], [book.id, state.generationId, last]);
+      const cursor = tx.objectStore('extractedPages').openCursor(range);
+      cursor.onsuccess = () => {
+        const current = cursor.result;
+        if (current) { state.pages.push(current.value); current.continue(); }
+        else done(state);
+      };
+    });
+  });
+}
+export function setBoundary(book: Book, targetPageEnd: number, correction: boolean) {
+  return transaction<Book | undefined>(['books'], 'readwrite', (tx, done) => {
+    const store = tx.objectStore('books'), request = store.get(book.id);
+    request.onsuccess = () => {
+      const latest: Book | undefined = request.result;
+      if (!latest || latest.instanceId !== book.instanceId || latest.reading.boundary_revision !== book.reading.boundary_revision) { done(undefined); return; }
+      if (!Number.isSafeInteger(targetPageEnd) || targetPageEnd < 0 || targetPageEnd > latest.pageCount) { done(undefined); return; }
+      const K = { pdf_page_index: targetPageEnd, offset: 0 };
+      const order = comparePosition(K, latest.reading.K);
+      if ((correction && order > 0) || (!correction && order < 0)) { done(undefined); return; }
+      const updated: Book = { ...latest, reading: { ...latest.reading, K,
+        F: comparePosition(K, latest.reading.F) > 0 ? K : latest.reading.F,
+        boundary_generation: undefined, boundary_revision: latest.reading.boundary_revision + 1 } };
+      store.put(updated); done(updated);
+    };
+  }).then(value => { notifyCompanion(); return value; });
+}
+export function saveChatTurn(book: Book, turn: Turn) {
+  return transaction<boolean>(['books', 'extractions', 'conversations'], 'readwrite', (tx, done) => {
+    readChatState(tx, book.id, book.instanceId, state => {
+      if (!state || !sameRequest(turn.request, identityOf(state))) { done(false); return; }
+      const turns = [...state.conversation.turns.filter(t => t.id !== turn.id), turn].slice(-100);
+      tx.objectStore('conversations').put({ ...state.conversation, turns }); done(true);
+    });
+  }).then(value => { notifyCompanion(); return value; });
+}
+export function clearConversation(book: Book) {
+  return transaction<void>(['books', 'conversations'], 'readwrite', (tx, done) => {
+    const request = tx.objectStore('books').get(book.id);
+    request.onsuccess = () => {
+      if (request.result?.instanceId !== book.instanceId) { tx.abort(); return; }
+      tx.objectStore('conversations').put({ documentId: book.id, instanceId: book.instanceId, epoch: crypto.randomUUID(), turns: [] }); done();
+    };
+  }).then(() => notifyCompanion());
+}

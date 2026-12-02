@@ -1,8 +1,8 @@
 # Technical architecture
 
-Status: **Phase 2 local text extraction and source mapping implemented, 2026-12-01**. React/TypeScript, Vite, PDF.js and IndexedDB are the complete current stack. No backend, provider, embeddings, remote storage, OCR or complex job system is introduced. All supported PDFs are confirmed to contain accessible text. The former OCR plan and Phase 2A/2B split are superseded.
+Status: **Phase 3 local grounded companion implemented, 2026-12-02**. React/TypeScript, Vite, PDF.js and IndexedDB are retained. A minimal Node loopback relay integrates configurable local Ollama; no new dependencies, embeddings, remote book storage, OCR or complex job system are introduced. All supported PDFs are confirmed to contain accessible text. The former OCR plan and Phase 2A/2B split are superseded.
 
-[Product](product.md) owns scope, [design](design.md) owns the experience, [spoiler policy](spoiler-policy.md) owns future knowledge authorization, and [roadmap](roadmap.md) owns phase sequencing. Phase 3 is upcoming and has not started.
+[Product](product.md) owns scope, [design](design.md) owns the experience, [spoiler policy](spoiler-policy.md) owns knowledge authorization, and [roadmap](roadmap.md) owns phase sequencing. Phases 1–3 are implemented; live-model quality and browser journeys remain NOT TESTED.
 
 ## Implemented components
 
@@ -13,7 +13,9 @@ Status: **Phase 2 local text extraction and source mapping implemented, 2026-12-
 | `extraction.ts` | Pure page ordering, raw-item preservation, paragraph-like blocks, normalization and source-offset mapping |
 | `useExtraction.ts` | One-page incremental extraction, current-page priority, cancellation, retry/resume and progress |
 | `BookTextPanel.tsx` | Collapsible bilingual current-page text inspection and source-page navigation |
-| `storage.ts` | IndexedDB migration, atomic page publication, reuse/regeneration and deletion guards |
+| `storage.ts` | IndexedDB migration, atomic extraction, boundary and chat writes, deletion/epoch guards |
+| `companion.ts` / `CompanionPanel.tsx` | K-clipped lexical retrieval, bounded context, source validation, delivery guards and bilingual chat |
+| `scripts/companion-server.mjs` | Loopback Node HTTP relay, server-only Ollama configuration and response validation |
 | `i18n.ts` / CSS | Centralized Persian/English copy, RTL/LTR shell and restrained literary styling |
 | `scripts/check-extraction.mjs` | Focused CLI check using the existing original Persian PDF and the actual mapping module |
 
@@ -24,17 +26,17 @@ The [PDF.js API reference](https://mozilla.github.io/pdf.js/api/draft/api.js.htm
 ## Local data flow
 
 1. Import validates a PDF and hashes its exact bytes. Metadata and the original blob are stored atomically, with a unique book `instanceId`. Existing duplicate PDFs retain their saved position.
-2. Opening a book loads the same PDF.js document used for reading. Extraction starts after a short initial yield, even when the text panel is collapsed. No PDF or text is uploaded.
+2. Opening a book loads the same PDF.js document used for reading. Extraction starts after a short initial yield, even when the text panel is collapsed. No PDF is uploaded. Text is shared with the configured local model only on explicit companion submission, after boundary clipping.
 3. A loop processes one page at a time, preferring the currently viewed unfinished page. PDF.js parses/extracts in its worker; ordering/normalization happens per page on the main thread, with a timer yield between pages. This avoids one whole-book synchronous operation but is not a measured responsiveness guarantee for unusually dense pages.
 4. Each completed page and its manifest progress commit in one IndexedDB transaction. Reading does not wait for extraction. Failed pages are recorded without fabricated text and other pages continue; explicit retry attempts unfinished pages without duplicating completed rows.
 5. Closing/switching the reader aborts the loop. Committed pages remain; reopening resumes incomplete work. Completed compatible generations are reused. A reload/crash may leave a processing status, which also resumes on reopen.
-6. Regenerate creates a fresh generation and deletes prior extraction pages. A changed extraction/schema/PDF.js version also creates a fresh generation. This expires old source IDs explicitly; future derived content must be invalidated rather than silently reusing offsets.
+6. Regenerate creates a fresh generation and deletes prior extraction pages. A changed extraction/schema/PDF.js version also creates a fresh generation. This expires old source IDs explicitly; conversation history is cleared and pending requests invalidated rather than silently reusing offsets. A partial K is conservatively lowered to that physical page start; whole-page sentinels survive.
 
 There is no persistent background process when the book/app is closed, no queue service, and no guarantee that a browser will continue work in a suspended tab. Closing the app requires reopening it from the local server; app assets are not service-worker cached.
 
 ## IndexedDB schema and migration
 
-Database `ai-book` advances from version 1 to **2**. Existing stores are retained, not recreated:
+Database `ai-book` advances non-destructively through extraction version 2 to **3** for chat. Existing stores are retained, not recreated:
 
 | Store | Key / purpose |
 | --- | --- |
@@ -43,12 +45,13 @@ Database `ai-book` advances from version 1 to **2**. Existing stores are retaine
 | `preferences` | Named preference such as interface language |
 | `extractions` | `documentId`; current extraction manifest |
 | `extractedPages` | Composite `[documentId, generationId, pdfPageIndex]`; index on document ID for deletion |
+| `conversations` | `documentId`; book-instance ID, clear-history epoch and up to 100 ordinary turns |
 
-Migration adds `instanceId` only to legacy book records that lack it and creates the two extraction stores/index. It preserves PDF bytes, metadata, language, viewing position and `K/F`. Migration and browser-storage behavior are **NOT TESTED** in a real browser.
+Migration adds `instanceId` only to legacy book records that lack it and creates missing extraction stores/index and the conversation store. It preserves PDF bytes, metadata, language, viewing position and `K/F`. Migration and browser-storage behavior are **NOT TESTED** in a real browser.
 
 A manifest contains document ID, book-instance ID, generation UUID, extraction version, schema version, PDF.js version, page count, completed/failed page indexes, status and timestamp. Its statuses are `processing`, `paused`, `complete`, `failed`; these are local progress markers, not durable server jobs. Page `put` plus set-based completed indexes make repeat publication idempotent.
 
-Every page/status write checks BOTH the current book instance and manifest generation within the same read/write transaction. Removal atomically deletes the book, PDF, manifest and all page rows. A stale session cannot write after deletion; reimporting identical bytes gets a new book instance, so an old run cannot attach itself to the replacement. A competing regeneration similarly invalidates older writes. This is implemented protection, not a browser race-test result. Cross-tab progress notifications are not implemented.
+Every page/status write checks BOTH the current book instance and manifest generation within the same read/write transaction. Removal atomically deletes the book, PDF, manifest, all page rows and conversation. A stale session cannot write after deletion; reimporting identical bytes gets a new book instance, so an old run cannot attach itself to the replacement. A competing regeneration similarly invalidates older writes. This is implemented protection, not a browser race-test result. BroadcastChannel (when available), same-tab events and window-focus refresh invalidate companion views. These are hints; transactional guards remain authoritative. Cross-tab browser behavior is NOT TESTED.
 
 A denied/full/blocked store produces localized errors and retry. Completed pages remain saved; extraction writes never update `V/K/F`. No binary PDF data uses localStorage. Browser quota eviction/site-data clearing can remove both books and extracted text; retain original PDFs.
 
@@ -56,12 +59,12 @@ A denied/full/blocked store produces localized errors and retry. Completed pages
 
 - `documentId` is the existing SHA-256 of exact original bytes. It is not a public authorization token. New bytes are a different book identity.
 - `instanceId` separates successive imports of those same bytes after deletion.
-- `extractionVersion` is currently `taleaura-text-1`; `schemaVersion` is 1 for extraction records (distinct from IndexedDB version 2). `pdfjsVersion` records the pinned engine. Bump algorithm/schema versions when ordering, normalization or serialization changes incompatibly.
+- `extractionVersion` is currently `taleaura-text-1`; `schemaVersion` is 1 for extraction records (distinct from IndexedDB version 3). `pdfjsVersion` records the pinned engine. Bump algorithm/schema versions when ordering, normalization or serialization changes incompatibly.
 - `generationId` is a UUID representing one extraction revision. Stable item/block IDs include document, version, generation, physical page index and an ordinal. Reopen/retry reuse them; regeneration deliberately changes them.
 - `pdfPageIndex` is zero-based and authoritative for order/navigation. PDF.js page calls use index + 1. `printedPageLabel` is an optional exact string from the PDF page-label catalog, not inferred from page text or used for ordering. A number drawn on a page may exist even when the catalog provides no label.
 - Each page has explicit previous/next physical page indexes in the same document/generation. Blocks never span pages. No semantic paragraph-continuation claim or cross-page text concatenation is made.
 
-The Phase 0 names `document_id`, `extraction_revision_id`, and `pdf_page_index` correspond to current local `documentId`, `generationId` plus version fields, and `pdfPageIndex`. The current camelCase contract is authoritative for Phase 2; no HTTP schema is implemented.
+The Phase 0 names `document_id`, `extraction_revision_id`, and `pdf_page_index` correspond to current local `documentId`, `generationId` plus version fields, and `pdfPageIndex`. The current camelCase contract is authoritative for Phase 2; the loopback companion API carries a bounded subset of these fields, never native items or a PDF blob.
 
 ## Raw content, ordering and blocks
 
@@ -99,7 +102,7 @@ A block includes `{documentId, extractionVersion, generationId, pdfPageIndex, id
 
 A page retains its native view box, rotation and viewport transform. Coordinates are the original PDF.js item transforms/dimensions in PDF user space, not fabricated normalized highlight boxes. Approximate glyph extents can be derived later, but width/height do not guarantee precise glyph boxes. No exact visual highlighting is implemented or claimed. The text panel's source action sets the physical page and focuses/scrolls the original PDF viewport; it does not modify `K/F`.
 
-For future filtering, `K` must use raw-page code-point positions in a known extraction generation. Clip raw evidence before retrieval; use explicit maps when relating normalized matches to raw spans. Regeneration must expire/remap partial boundaries and derived citations before any AI use. Whole-document extraction and manual text inspection do not authorize a model to use future content.
+For filtering, a partial `K` must use raw-page code-point positions in a known extraction generation. The current UI confirms only whole-page sentinels. Clip raw evidence before retrieval; use explicit maps when relating normalized matches to raw spans. Regeneration must expire/remap partial boundaries and derived citations before any AI use. Whole-document extraction and manual text inspection do not authorize a model to use future content.
 
 ## Verification and limits
 
@@ -107,7 +110,23 @@ For future filtering, `K` must use raw-page code-point positions in a known extr
 
 `npm run build` passes with type checking. Browser rendering/interactions, storage upgrade/persistence/deletion races, cross-tab notifications and responsiveness remain **NOT TESTED**. No browser automation is used. The fixture is focused evidence, not a broad extraction-quality benchmark or PDF accessibility certification.
 
-## Future service architecture, not Phase 2 implementation
+## Phase 3 companion implementation
+
+**Confirmed:** K is authoritative; V and F cannot expand context. Whole-page confirmation `(i+1,0)` and correction are separate from saveView. Boundary writes compare book instance and boundary_revision, retain F=max(F,K), increment the revision and preserve the latest V. A failed correction hides assistance until a conservative retry commits; conflicts never silently choose a larger K. Confirmation events are represented by current boundary/revision, not a separate audit log.
+
+Retrieval opens an IndexedDB cursor only over the active generation's physical pages at/before K. It clips raw code points before normalization, windowing or scoring; partial offsets require matching boundary_generation and a valid page offset. Non-horizontal pages are excluded. Existing normalized blocks and the shared Persian normalizer handle Yeh/Kaf and presentation forms; matching additionally ignores diacritics/ZWNJ. Lexical scores and nearby windows select at most 12 passages / 8,000 raw code points. Each window is at most 700 code points and retains block ID, document/generation, physical page, printed label and raw offsets. No embeddings or whole-book metadata are sent. Selection carries source coordinates only and cannot bypass K. Summaries sample across the eligible available prefix; coverage is computed locally and always displayed for summaries, including missing extraction pages.
+
+History is up to 100 persisted request/answer pairs per book, with book-instance/generation, K snapshot/revision, conversation epoch, sources and coverage. Only turns whose entire original boundary fits under current K are visible or usable; this conservatively hides even an early-only answer generated under a later K. At most four eligible recent turns and 6,000 serialized history code points enter context. They are quoted untrusted history, never factual evidence. No semantic memory/cache is introduced. Clearing history rotates its epoch; regeneration clears history; deletion removes it. History stays in IndexedDB and is not server-persisted.
+
+The shared service separates system policy from quoted data. Persian is default; explicit English requests are honored. The provider returns structured answer sentences with source IDs, short verbatim quotes and interpretation flags. Both relay and client reject unknown IDs or quotes absent from their cited passages. Non-answer output is reduced to fixed neutral clarification/unsupported/boundary copy, so arbitrary model prose in a refusal is never displayed. Source buttons resolve only supplied metadata, recheck current eligibility and update V only. Exact quote validation is not proof of semantic entailment: a model can attach a true quote to a false interpretation. Human/live-model grounding evaluation remains NOT TESTED.
+
+Before submission and after response, the client reloads durable state. Atomic chat publication again checks instance, generation, exact K/revision and clear-history epoch. In-flight changes cancel/discard output; source navigation checks eligibility again. Notifications improve local/cross-tab freshness but are not the write guard. Transactions are implemented and reviewed; real IndexedDB upgrade/race behavior remains NOT TESTED.
+
+**Proposed implementation choice, implemented:** `npm run companion` starts a single-user relay on 127.0.0.1:8787. Existing Vite dev/preview servers proxy `/api/companion/status` and `/api/companion/ask`; ports 5173/4173 are fixed. Node built-ins and existing Vite transpilation load the same pure TypeScript service. No new stack/package is required. `.env.example` contains empty/redacted names; `.env` is ignored. TALEAURA_OLLAMA_MODEL is required to enable calls; URL defaults to loopback Ollama and only loopback origins are accepted. An optional local-proxy bearer key remains in the relay process, never in the browser or chat. There is no client provider URL/key field.
+
+The [official Ollama chat contract](https://docs.ollama.com/api/chat) supplies messages, JSON format and non-streaming output. The relay uses no tools, automatic model downloads or live test doubles. It limits body/response sizes, concurrent requests to one and provider time to 90 seconds; retries are explicit. Host/Origin checks and JSON-only POSTs restrict local browser access; errors/logs contain no prompts, excerpts, credentials or provider exception text. The local browser/IndexedDB is the trusted single-user authority. The relay revalidates envelopes but cannot independently authenticate browser-owned book state: it is **not a hosted multi-user authorization service**. Hosted use requires authenticated server-owned K/state and is out of scope. See [README](../README.md) for setup.
+
+## Future hosted service architecture, not current local implementation
 
 Retain a modular solo-developer direction if a server becomes necessary: React/TypeScript frontend, one FastAPI application, PostgreSQL, private object/file storage, a shared-codebase worker only for work that actually needs durability, and provider adapters. No microservices, vector database or extra queue are prerequisites. Choosing/configuring these services belongs to later authorized work; the local extractor needs none of them.
 
@@ -115,7 +134,7 @@ Potential future entities include authenticated owner, hosted book, immutable ex
 
 Draft later API families could cover book upload/list/file/delete, reading-state view/confirm/correct, source resolution, companion requests, progressive characters, media preferences/assets and usage. They are not current endpoints. Confirm/correct must be separate from view saves; source access must enforce owner, extraction revision and `K`. Provider errors should use stable localization keys, not raw prompts or secret-bearing errors.
 
-Phase 3 must first design explicit knowledge confirmation, `K` filtering before retrieval, evidence-grounded Persian responses and source allowlists, plus safe server-side provider configuration. Prioritize a minimal required server boundary rather than importing the entire former backend plan. No provider has been selected or invoked.
+Phase 3 uses the minimal local relay described above. The FastAPI/PostgreSQL/worker stack remains a future hosted proposal, not a prerequisite or an implemented subsystem. No live model or paid provider has been invoked during verification.
 
 Later billed work needs transactional budget reservations, idempotency, bounded retries/cancellation, reconciliation of ambiguous provider outcomes and private caches keyed by owner/document/revision/boundary/model/prompt/policy. Cancelled calls can still cost money. Audio selection and actual generation must retain distinct provenance. None of that changes Phase 2's zero-provider local extraction.
 

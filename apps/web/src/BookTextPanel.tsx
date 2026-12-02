@@ -4,9 +4,10 @@ import { sliceRaw } from './extraction';
 import { useExtraction } from './useExtraction';
 import { translator, type Language } from './i18n';
 import type { Book } from './storage';
+import type { Selection } from './companion';
 
-export default function BookTextPanel({ pdf, book, pageIndex, language, showSource }: {
-  pdf: PDFDocumentProxy | null; book: Book; pageIndex: number; language: Language; showSource: (pageIndex: number) => void;
+export default function BookTextPanel({ pdf, book, pageIndex, language, showSource, askPassage }: {
+  pdf: PDFDocumentProxy | null; book: Book; pageIndex: number; language: Language; showSource: (pageIndex: number) => void; askPassage: (selection: Selection) => void;
 }) {
   const [mode, setMode] = useState<'raw' | 'normalized'>('normalized');
   const { manifest, page, issue, restart } = useExtraction(pdf, book, pageIndex);
@@ -31,6 +32,7 @@ export default function BookTextPanel({ pdf, book, pageIndex, language, showSour
         {page ? page.blocks.length && !page.warnings.includes('empty') ? page.blocks.map(block => <article className="text-block" key={block.id}>
           <p dir="auto" lang="fa">{mode === 'raw' ? sliceRaw(page, block) : block.normalizedText}</p>
           <button className="text-button small" aria-label={t('showTextSource', { page: number(block.pdfPageIndex + 1) })} onClick={() => showSource(block.pdfPageIndex)}>{t('showOriginalPage')}</button>
+          <button className="text-button small" onClick={() => askPassage({ generationId: page.generationId, pdfPageIndex: block.pdfPageIndex, rawStart: block.rawStart, rawEnd: block.rawEnd })}>{t('chatAskPassage')}</button>
         </article>) : <p className="muted">{t('noPageText')}</p> : <p className={failed ? 'error-text' : 'muted'}>{t(failed ? 'textPageFailed' : 'textPagePending')}</p>}
       </div>
       {page?.warnings.includes('non-horizontal') && <p className="small error-text">{t('textLayoutWarning')}</p>}

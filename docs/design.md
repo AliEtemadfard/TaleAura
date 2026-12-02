@@ -1,12 +1,12 @@
 # Experience and visual design
 
-Status: **Phase 2 local text panel implemented; later AI surfaces proposed**. Reader/panel interactions, language switching, mobile layouts and accessibility remain **NOT TESTED** in-browser. Computer Use is prohibited. Confirmed scope is in [product](product.md).
+Status: **Phase 3 companion, explicit boundaries and Phase 2 text panel implemented; character/media surfaces remain proposed**. Reader/panel interactions, language switching, mobile layouts and accessibility remain **NOT TESTED** in-browser. Computer Use is prohibited. Confirmed scope is in [product](product.md).
 
 ## Current Phase 1 surfaces
 
 The app implements the library, local import status/errors, original-page reader, deletion confirmation and a small reading-settings dialog. Both header and settings expose one Persian/English language switch; labels are not displayed twice. The switch persists in IndexedDB and updates the document's language/direction without remounting the open reader. Translations, tooltips, errors and accessible names share stable keys in [i18n.ts](../apps/web/src/i18n.ts).
 
-The reader retains previous/next, physical-page entry, fit-to-width and zoom. Phase 2 adds the text panel below. UI text-size controls, fit-to-page, knowledge confirmation, companion/character/media panels and usage summaries remain future proposals; no nonfunctional AI/media controls appear in the app.
+The reader retains previous/next, physical-page entry, fit-to-width and zoom. Phase 2 adds the text panel below. Phase 3 adds knowledge confirmation/correction and a companion panel. UI text-size controls, fit-to-page, character/media panels and usage summaries remain future proposals; no nonfunctional media controls appear in the app.
 
 ## Phase 2 Book text panel
 
@@ -17,6 +17,14 @@ Processing starts on opening a book and yields between pages even if this panel 
 Completed text is reused; unfinished work resumes on reopen. Retry attempts unfinished/failed pages; regeneration invalidates the old generation. A page with no accessible text has an honest empty state, with no OCR suggestion. Storage/session errors have localized retry guidance, while reading remains available.
 
 The panel uses the paper/green/border tokens, a bounded scrollable text area, native keyboard disclosure, labeled progress and pressed toggle states. Controls wrap at narrow widths. Its browser interaction, responsiveness and persistence are **NOT TESTED**; CLI extraction is not evidence of those properties.
+
+## Phase 3 companion panel
+
+A quiet panel below the PDF/text disclosure contains a visible physical-page boundary, explicit read-prefix confirmation, correction (0 means no confirmed text), and per-book conversation clearing. A confirmation previews all pages through the current page; navigation/source buttons never change K/F. A correction hides chat immediately during the durable write; failure keeps assistance gated, with an explicit conservative retry.
+
+The composer has a labeled multiline input, send/loading/duplicate protection, localized failure and intentional retry. Summary, passage explanation, character and relationship shortcuts are available; names are entered by the reader, never suggested from future text. Book text offers **Ask about passage** using source coordinates, not arbitrary pasted selection. An out-of-bound/stale selection is rejected before a model request. The companion defaults to Persian responses irrespective of interface language; explicit requests for English are supported.
+
+Answers render plain text (no model HTML/Markdown links), optional interpretation labels, quoted evidence and validated PDF-page buttons with separate printed labels. No precise highlight is claimed. Summary coverage always states selected/available characters and available/confirmed pages; missing or sampled text has an explicit limited-coverage notice. Later history is neutrally gated after correction; pending responses expire on book, boundary, generation or conversation changes. Missing model/relay configuration is honest and leaves reading usable. Browser layout, focus, RTL/LTR and interaction remain **NOT TESTED**. The tables below retain broader proposed design targets; expansion, cancel UI, keyboard shortcuts and media are not Phase 3 deliverables.
 
 ## Direction and hierarchy
 
@@ -50,7 +58,7 @@ No dark mode is promised initially. A later dark shell must keep the original pa
 
 Use 16 px minimum body/control text, 14 px secondary metadata, 22–28 px screen titles, body line height 1.8, control line height 1.5. Companion prose is right aligned, never fully justified. Limit companion lines to roughly 35–55 Persian characters where space permits. UI text zoom to 200% must not hide actions.
 
-Default to `lang="fa"` / RTL; English selects `lang="en"` / LTR. Use logical CSS properties and isolate filenames/identifiers with bidi isolation. Localize displayed counts with the selected locale; page entry accepts Persian, Arabic and Latin digits. Internal PDF indexes remain machine numbers. Preserve Persian half-spaces and shaping. Navigation has translated text labels («صفحهٔ قبل» / “Previous page”, «صفحهٔ بعد» / “Next page”). Errors are localized rather than exposing raw exceptions. Switching interface language does not translate or reflow the PDF; future companion answers remain Persian.
+Default to `lang="fa"` / RTL; English selects `lang="en"` / LTR. Use logical CSS properties and isolate filenames/identifiers with bidi isolation. Localize displayed counts with the selected locale; page entry accepts Persian, Arabic and Latin digits. Internal PDF indexes remain machine numbers. Preserve Persian half-spaces and shaping. Navigation has translated text labels («صفحهٔ قبل» / “Previous page”, «صفحهٔ بعد» / “Next page”). Errors are localized rather than exposing raw exceptions. Switching interface language does not translate or reflow the PDF; companion answers default to Persian and honor explicit English requests.
 
 Spacing scale: 4, 8, 12, 16, 24, 32, 48 px. Cards/panels use 12 px radii; small controls 8 px. Main controls target 44×44 px minimum; generous spacing around adjacent page/audio actions. Shadows stay subtle and do not indicate clickability alone. Maximum reader shell width: 1600 px; reading column approximately 640–900 px at desktop, preserving page aspect ratio.
 
@@ -89,7 +97,7 @@ Every toggle has on/off/disabled/focus states. Every async action has idle/pendi
 | Poor/failed extraction | Reading remains possible. Explain failure or absent accessible text in the selected UI language and offer retry/regenerate. Never fabricate text or suggest OCR. |
 | Provider failure or budget limit | In the companion/media surface, explain «همراه فعلاً در دسترس نیست؛ مطالعه ادامه دارد.» Offer retry when eligible. Keep the question locally pending without silently replaying paid calls. |
 | Offline | «آفلاین هستید». Continue with available local/cached PDF bytes; uncached pages show retry. AI submission disabled with explanation. No claim that a closed app or evicted local book works offline. |
-| Progress save failure | «جای مطالعه ذخیره نشد» with retry; preserve the local pending position and distinguish local save from server sync. Lowering `K` hides later content locally immediately; AI stays disabled until server confirmation. |
+| Progress save failure | «جای مطالعه ذخیره نشد» with retry; preserve the local pending position and distinguish local save from server sync. Lowering `K` hides later content locally immediately; AI stays disabled until the local boundary transaction commits (server confirmation is required for a future hosted service). |
 | Expired session | Preserve reading position locally and show sign-in recovery outside the page. No retry loop exposing another user's data. |
 | Changed boundary/scene | Remove ineligible history, notes, images, alt text and audio immediately; cancel pending work; neutral copy «محتوا با محدودهٔ جدید هماهنگ شد». No preview of removed facts. |
 | Deleted/local storage evicted | Explain that the PDF must be selected again. Restore only if document identity matches; otherwise create a new record. |

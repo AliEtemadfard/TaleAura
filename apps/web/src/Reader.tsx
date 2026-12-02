@@ -4,6 +4,8 @@ import { parsePage, translator, type Language, type MessageKey } from './i18n';
 import { getPdf, type Book, type View, type Zoom } from './storage';
 import { loadPdf, ReaderError } from './pdf';
 import BookTextPanel from './BookTextPanel';
+import CompanionPanel from './CompanionPanel';
+import type { Selection } from './companion';
 
 export default function Reader({ book, language, onBack, onView }: {
   book: Book; language: Language; onBack: () => void; onView: (id: string, view: View) => Promise<void>;
@@ -27,6 +29,11 @@ export default function Reader({ book, language, onBack, onView }: {
   const aliveRef = useRef(true);
   const lastRenderedView = useRef<View | null>(null);
   const renderedScale = useRef(1);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  function showSource(sourcePage: number) {
+    setPage(sourcePage); viewportRef.current?.focus();
+    viewportRef.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }
 
   useEffect(() => { headingRef.current?.focus(); return () => { aliveRef.current = false; }; }, []);
   useEffect(() => { setPageInput(String(page + 1)); setRangeError(false); viewportRef.current?.scrollTo(0, 0); }, [page]);
@@ -130,11 +137,8 @@ export default function Reader({ book, language, onBack, onView }: {
       <div className="page-mount" ref={mountRef} />
     </div>
     <p className="reader-footnote small">{t('settingsPdf')}</p>
-    <BookTextPanel pdf={pdf} book={book} pageIndex={page} language={language} showSource={sourcePage => {
-      setPage(sourcePage);
-      viewportRef.current?.focus();
-      viewportRef.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
-    }} />
+    <BookTextPanel pdf={pdf} book={book} pageIndex={page} language={language} showSource={showSource} askPassage={setSelection} />
+    <CompanionPanel book={book} pageIndex={page} language={language} selection={selection} removeSelection={() => setSelection(null)} showSource={showSource} />
     <span className="visually-hidden" role="status">{!rendering && !error ? t('pageReady', { page: number(page + 1) }) : ''}</span>
   </main>;
 }

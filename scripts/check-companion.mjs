@@ -1,0 +1,108 @@
+// Synthetic fixtures/provider doubles ONLY; no live inference, files or personal text.
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { loadCompanion } from './load-companion.mjs';
+import { createCompanionServer } from './companion-server.mjs';
+
+const c = await loadCompanion();
+const cp = text => Array.from(text).length;
+function page(index, text, doc = 'original-test-book') {
+  return { documentId: doc, generationId: 'generation-1', pdfPageIndex: index, rawText: text, warnings: [], printedPageLabel: index ? String(index + 20) : null,
+    blocks: [{ id: `${doc}:generation-1:p${index}:b0`, rawStart: 0, rawEnd: cp(text), normalizedText: text }] };
+}
+const first = page(0, 'لیلا کنار پنجره نشست. پاکت هنوز بسته بود.');
+const future = page(1, 'راز_آینده فقط در صفحه بعد نوشته شده است.');
+const book = { id: first.documentId, instanceId: 'instance-1', pageCount: 3,
+  reading: { V: { pdf_page_index: 2, zoom_or_fit: 'width' }, K: { pdf_page_index: 1, offset: 0 }, F: { pdf_page_index: 3, offset: 0 }, boundary_revision: 4 } };
+const snapshot = { book, generationId: first.generationId, pages: [first, future, page(0, 'کتاب_دیگر', 'different-book')],
+  conversation: { documentId: book.id, instanceId: book.instanceId, epoch: 'chat-epoch', turns: [] } };
+const request = c.buildRequest(snapshot, 'لیلا کجا نشست؟', 'question');
+const answerFor = r => ({ kind: 'answer', sentences: [{ text: 'لیلا کنار پنجره نشست.', sourceIds: [r.passages[0].id], quote: 'لیلا کنار پنجره نشست.', interpretation: false }] });
+let providerCalls = 0;
+const mockProvider = async messages => {
+  providerCalls++;
+  const prompt = JSON.stringify(messages);
+  assert.ok(!prompt.includes('راز_آینده')); assert.ok(!prompt.includes('کتاب_دیگر'));
+  assert.ok(!prompt.includes('filename')); assert.ok(!prompt.includes('zoom_or_fit'));
+  return answerFor(request);
+};
+await c.askCompanion(request, mockProvider, new AbortController().signal);
+assert.equal(providerCalls, 1);
+assert.ok(request.passages.every(p => p.pdfPageIndex === 0));
+assert.throws(() => c.buildRequest(snapshot, 'این را توضیح بده', 'passage', { generationId: 'generation-1', pdfPageIndex: 1, rawStart: 0, rawEnd: 10 }), /chatSelectionOutside/);
+
+// A secret immediately after a mid-block raw boundary, including an astral code point.
+const prefix = '😀 ليلا کنار پنجره نشست. ';
+const partial = structuredClone(snapshot);
+partial.pages = [page(0, prefix + 'راز_داخل_همان_بخش')];
+partial.book.reading.K = { pdf_page_index: 0, offset: cp(prefix) };
+partial.book.reading.boundary_generation = 'generation-1';
+const partialRequest = c.buildRequest(partial, 'لیلا و راز', 'question');
+assert.ok(!JSON.stringify(c.modelMessages(partialRequest)).includes('راز_داخل_همان_بخش'));
+assert.equal(partialRequest.passages[0].rawEnd, cp(prefix));
+delete partial.book.reading.boundary_generation;
+assert.throws(() => c.buildRequest(partial, 'لیلا', 'question'), /chatBoundaryError/);
+
+// Rewinding hides the entire later turn, including its question and quotation.
+const earlyTurn = { id: 'early', request: request.identity, question: request.question, answer: answerFor(request), passages: request.passages };
+const laterTurn = { ...earlyTurn, id: 'late', request: { ...request.identity, boundary: { pdf_page_index: 2, offset: 0 } }, question: 'نشت_تاریخچه', answer: { kind: 'unsupported', sentences: [] } };
+snapshot.conversation.turns = [earlyTurn, laterTurn];
+const rewound = c.buildRequest(snapshot, 'آن شخصیت؟', 'question');
+assert.equal(rewound.history.length, 1);
+assert.ok(!JSON.stringify(c.modelMessages(rewound)).includes('نشت_تاریخچه'));
+assert.equal(c.turnAllowed(laterTurn, request.identity), false);
+assert.throws(() => c.validateRequest({ ...rewound, history: [{ question: 'x', answer: laterTurn.answer, request: laterTurn.request }] }), /chatInvalidRequest/);
+
+assert.deepEqual(c.validateAnswer(answerFor(request), request.passages), answerFor(request));
+const invented = answerFor(request); invented.sentences[0].sourceIds = ['invented'];
+assert.throws(() => c.validateAnswer(invented, request.passages), /chatInvalidAnswer/);
+const badQuote = answerFor(request); badQuote.sentences[0].quote = 'جمله‌ای که در متن وجود ندارد';
+assert.throws(() => c.validateAnswer(badQuote, request.passages), /chatInvalidAnswer/);
+assert.deepEqual(c.validateAnswer({ kind: 'boundary', sentences: [{ text: 'untrusted spoiler' }] }, request.passages), { kind: 'boundary', sentences: [] });
+const invalidPassage = structuredClone(request); invalidPassage.passages[0].pdfPageIndex = 1;
+assert.throws(() => c.validateRequest(invalidPassage), /chatInvalidRequest/);
+
+// Real delivery guard with deferred mock completion: book, boundary, generation,
+// clear-chat epoch and deletion change while a request is running.
+for (const changed of [
+  { ...request.identity, documentId: 'other-book' },
+  { ...request.identity, boundaryRevision: 5 },
+  { ...request.identity, generationId: 'generation-2' },
+  { ...request.identity, conversationEpoch: 'cleared' }, null,
+]) {
+  let release;
+  const pending = c.askCompanion(request, () => new Promise(resolve => { release = resolve; }), new AbortController().signal, async () => changed);
+  release(answerFor(request));
+  await assert.rejects(pending, /chatStale/);
+}
+const aborted = new AbortController(); aborted.abort();
+await assert.rejects(c.askCompanion(request, mockProvider, aborted.signal), /chatStale/);
+
+const long = structuredClone(snapshot);
+long.pages = Array.from({ length: 3 }, (_, i) => page(i, 'متن مجاز. '.repeat(700)));
+long.book.reading.K = { pdf_page_index: 3, offset: 0 };
+const summary = c.buildRequest(long, 'خلاصه کن', 'summary');
+assert.ok(summary.coverage.limited); assert.ok(summary.coverage.selectedCharacters <= 8000);
+assert.equal(summary.passages.at(-1).pdfPageIndex, 2);
+
+// Exercise the actual HTTP service boundary, still with a labelled test double.
+async function withServer(config, dependencies, work) {
+  const server = await createCompanionServer(config, dependencies);
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try { await work(base); } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+}
+const headers = { 'Content-Type': 'application/json', Origin: 'http://127.0.0.1:5173' };
+await withServer({}, {}, async base => {
+  assert.equal((await (await fetch(base + '/api/companion/status')).json()).configured, false);
+  assert.equal((await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) })).status, 503);
+});
+await withServer({ model: 'synthetic-provider-double' }, { provider: mockProvider }, async base => {
+  const response = await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) });
+  assert.equal(response.status, 200);
+  const result = await response.json(); assert.ok(c.sameRequest(result.identity, request.identity));
+  assert.deepEqual(result.answer, answerFor(request));
+  assert.equal((await fetch(base + '/api/companion/ask', { method: 'POST', headers: { ...headers, Origin: 'https://untrusted.invalid' }, body: JSON.stringify(request) })).status, 403);
+});
+console.log('PASS: K-before-ranking including partial code-point spans; V/F and other books excluded; backward history gating; citation/quote allowlist; deferred stale delivery guards; bounded summary coverage; actual local HTTP relay with synthetic provider and missing configuration/origin checks.');
+console.log('NOT TESTED: live model quality, browser UI/RTL/LTR/navigation, IndexedDB migration/persistence and cross-tab races. No paid or live provider call was made.');
