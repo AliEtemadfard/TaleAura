@@ -1,6 +1,6 @@
 # Product definition
 
-Status: **Phase 3 grounded companion implemented, 2026-12-02**. **Confirmed:** accessible-text PDFs, bilingual interface, explicit K confirmation/correction, bounded lexical retrieval, grounded chat and per-book history. **Proposed implementation choice, now implemented:** a loopback-only Ollama relay, disabled until a local model is configured. No paid/live model calls were made. Browser acceptance and live-model quality remain **NOT TESTED**. See [README](../README.md) for commands.
+Status: **Phase 3 grounded companion implemented, 2026-12-02**. **Confirmed:** accessible-text PDFs, bilingual interface, explicit K confirmation/correction, bounded lexical retrieval, grounded chat and per-book history. **Proposed implementation choice, now implemented:** a loopback relay supporting OpenRouter free-only API (no local installation) and optional Ollama, disabled until provider settings are present. No paid/live model calls were made. Browser acceptance and live-model quality remain **NOT TESTED**. See [README](../README.md) for commands.
 
 ## Audience and value
 
@@ -34,7 +34,7 @@ The [spoiler policy](spoiler-policy.md) is authoritative. `V` is the currently v
 
 ## Journeys
 
-1. **Import and begin:** choose «افزودن PDF» / “Add PDF”, validate/import locally, then open from the library. Reading stays independent from text processing. Supported files contain text; an empty extraction page is identified without proposing OCR. There are no PDF uploads or AI placeholders. Sending a question shares only bounded confirmed excerpts and eligible recent conversation with the configured local model.
+1. **Import and begin:** choose «افزودن PDF» / “Add PDF”, validate/import locally, then open from the library. Reading stays independent from text processing. Supported files contain text; an empty extraction page is identified without proposing OCR. There are no PDF uploads or AI placeholders. Sending a question shares only bounded confirmed excerpts and eligible recent conversation with the configured provider (remote OpenRouter or optional local Ollama).
 2. **Read and return (Phase 1):** navigate pages, enter a physical PDF page number, zoom or fit to width, leave, and reopen at saved `V`. Reload returns to the library. Both languages preserve the open book/page when switched. Persistence errors offer save retry. Viewing a later page keeps `K/F` unchanged; confirmation is a separate Phase 3 action.
 3. **Inspect text (Phase 2):** open «متن کتاب» / “Book text” below the PDF; inspect current-page raw or normalized blocks, saved-page progress and optional printed PDF label. «نمایش صفحهٔ اصلی» / “Show original page” focuses the original page. Retry failed pages or regenerate a new extraction generation. Closing the reader pauses work; reopening resumes it. Extraction starts when a book is opened, even if the secondary panel remains collapsed.
 4. **Ask briefly (Phase 3):** explicitly confirm the pages read, then ask a question or use summary, selected-passage explanation, character or relationship shortcuts. Answers default to Persian, support an explicit English request and provide validated source buttons. Unsupported/ambiguous/future-dependent questions have neutral replies. Retry failures intentionally; clear per-book history independently. Lowering K gates later turns immediately and excludes them from subsequent context.
@@ -68,7 +68,7 @@ The [roadmap](roadmap.md) defines phases 0–7. Phase 1 provides the original-pa
 - **Unresolved:** account provider, recovery flow, production storage/backup policy, and whether cross-device progress is needed at initial hosted release.
 - **Unresolved:** exact monthly/daily spend ceiling, licensed ambient catalog, audio rights, and acceptable generation delays. Proposed defaults are not spending authorization.
 
-These decisions do not block local Phases 2–3. IndexedDB, accessible-text input, local-only results and bilingual UI are established. Resolve identity/retention before any future hosted storage, provider terms/budget/key handling before future remote or paid calls, and media rights before Phases 5–6.
+These decisions do not block local Phases 2–3. IndexedDB, accessible-text input, local storage and bilingual UI are established; explicit companion submission can send bounded excerpts to the configured remote API. Live account/region access remains NOT TESTED. Resolve identity/retention before any future hosted storage, provider terms/account access for the selected free API and budget authorization before any future paid calls, and media rights before Phases 5–6.
 
 ## Product quality and evidence
 

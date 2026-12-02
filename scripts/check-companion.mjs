@@ -104,5 +104,32 @@ await withServer({ model: 'synthetic-provider-double' }, { provider: mockProvide
   assert.deepEqual(result.answer, answerFor(request));
   assert.equal((await fetch(base + '/api/companion/ask', { method: 'POST', headers: { ...headers, Origin: 'https://untrusted.invalid' }, body: JSON.stringify(request) })).status, 403);
 });
-console.log('PASS: K-before-ranking including partial code-point spans; V/F and other books excluded; backward history gating; citation/quote allowlist; deferred stale delivery guards; bounded summary coverage; actual local HTTP relay with synthetic provider and missing configuration/origin checks.');
+// Test the real remote adapter's HTTP envelope with fake fetch, never the network.
+await assert.rejects(createCompanionServer({ provider: 'openrouter', key: 'synthetic-key', model: 'paid/model' }), /:free model/);
+await assert.rejects(createCompanionServer({ provider: 'other' }), /Choose openrouter or ollama/);
+await withServer({ provider: 'openrouter', key: 'synthetic-key' }, { fetch: async (url, options) => {
+  assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions');
+  assert.equal(options.headers.Authorization, 'Bearer synthetic-key');
+  assert.equal(options.redirect, 'error');
+  const body = JSON.parse(options.body);
+  assert.equal(body.model, 'openrouter/free');
+  assert.deepEqual(body.response_format, { type: 'json_object' });
+  assert.deepEqual(body.provider.max_price, { prompt: 0, completion: 0 });
+  assert.equal(body.provider.data_collection, 'deny');
+  assert.equal(body.provider.require_parameters, true);
+  assert.equal(body.models, undefined); assert.equal(body.plugins, undefined);
+  assert.ok(!JSON.stringify(body).includes('راز_آینده'));
+  return Response.json({ choices: [{ message: { content: JSON.stringify(answerFor(request)) } }] });
+} }, async base => {
+  const status = await (await fetch(base + '/api/companion/status')).json();
+  assert.deepEqual(status, { configured: true, provider: 'openrouter' });
+  assert.ok(!JSON.stringify(status).includes('synthetic-key'));
+  const result = await (await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) })).json();
+  assert.deepEqual(result.answer, answerFor(request));
+});
+await withServer({ provider: 'openrouter', key: 'synthetic-key', model: 'synthetic/free-model:free' }, { fetch: async () => new Response('', { status: 429 }) }, async base => {
+  const result = await (await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) })).json();
+  assert.equal(result.error, 'chatRateLimit');
+});
+console.log('PASS: K-before-ranking including partial code-point spans; V/F and other books excluded; backward history gating; citation/quote allowlist; deferred stale delivery guards; bounded summary coverage; HTTP relay; free-only OpenRouter envelope, server-only key, missing config, rate limit and origin checks (synthetic provider/fetch only).');
 console.log('NOT TESTED: live model quality, browser UI/RTL/LTR/navigation, IndexedDB migration/persistence and cross-tab races. No paid or live provider call was made.');

@@ -3,7 +3,7 @@ import { askCompanion, buildRequest, comparePosition, CompanionError, identityOf
 import { clearConversation, getBook, getChatState, getCompanionSnapshot, saveChatTurn, setBoundary, subscribeCompanion, type Book } from './storage';
 import { parsePage, translator, type Language, type MessageKey } from './i18n';
 
-const errorKeys = new Set<MessageKey>(['chatSetup', 'chatUnavailable', 'chatBusy', 'chatTimeout', 'chatInvalidAnswer', 'chatInvalidRequest', 'chatStale', 'chatSelectionOutside', 'chatNoText', 'chatQuestionLimit', 'chatBoundaryError', 'chatStorageError']);
+const errorKeys = new Set<MessageKey>(['chatSetup', 'chatUnavailable', 'chatBusy', 'chatTimeout', 'chatInvalidAnswer', 'chatInvalidRequest', 'chatStale', 'chatSelectionOutside', 'chatNoText', 'chatQuestionLimit', 'chatBoundaryError', 'chatStorageError', 'chatRateLimit', 'chatCredentials']);
 export default function CompanionPanel({ book, pageIndex, language, selection, removeSelection, showSource }: {
   book: Book; pageIndex: number; language: Language; selection: Selection | null; removeSelection: () => void; showSource: (page: number) => void;
 }) {
@@ -11,6 +11,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
   const number = (n: number) => new Intl.NumberFormat(language).format(n);
   const [state, setState] = useState<Snapshot | null>(null);
   const [configured, setConfigured] = useState<boolean | null>(null);
+  const [remoteProvider, setRemoteProvider] = useState(true);
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState(false);
   const [issue, setIssue] = useState<MessageKey | null>(null);
@@ -45,7 +46,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
     try {
       const response = await fetch('/api/companion/status', { cache: 'no-store' });
       const data = await response.json();
-      if (alive.current) setConfigured(response.ok && data.configured === true);
+      if (alive.current) { setConfigured(response.ok && data.configured === true); setRemoteProvider(data.provider !== 'ollama'); }
     } catch { if (alive.current) setConfigured(false); }
   }
   useEffect(() => {
@@ -119,7 +120,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
         passages: request.passages, coverage: request.coverage, mode };
       // Recheck stored book, K revision, generation and conversation epoch atomically.
       if (!await saveChatTurn(book, turn).catch(() => { throw new CompanionError('chatStorageError'); })) throw new CompanionError('chatStale');
-      if (alive.current && !controller.signal.aborted) { setDraft(''); await refresh(); }
+      if (alive.current && !controller.signal.aborted) { setConfigured(true); setDraft(''); await refresh(); }
     } catch (error) {
       if (alive.current && inFlight.current === controller) {
         const key = error instanceof CompanionError && errorKeys.has(error.key as MessageKey) ? error.key as MessageKey : error instanceof DOMException && error.name === 'AbortError' ? 'chatStale' : 'chatUnavailable';
@@ -164,7 +165,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
     {boundaryBlocked && !boundaryPending && <button className="quiet-button" onClick={() => void retryBoundary()}>{t('reloadBoundary')}</button>}
     {clearPrompt && <div className="boundary-form"><p>{t('chatClearConfirm')}</p><button className="quiet-button" disabled={clearing} onClick={() => void clear()}>{t('chatConfirmClear')}</button><button className="text-button" disabled={clearing} onClick={() => setClearPrompt(false)}>{t('cancelAction')}</button></div>}
     {!hasBoundary && <p className="muted">{t('chatEmpty')}</p>}
-    {configured === false && <p className="small muted">{t('chatSetup')}</p>}
+    {configured === false && <p className="small muted">{t(remoteProvider ? 'chatSetup' : 'chatSetupLocal')}</p>}
     {gated && <p className="small muted">{t('chatGated')}</p>}
     <div className="chat-history" aria-label={t('companion')}>
       {visible.map(turn => {
@@ -201,6 +202,6 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
     {pending && <p className="small" role="status">{t('chatLoading')}</p>}
     {issue && <p className="error-text" role="alert">{t(issue)}</p>}
     {failed && <button className="quiet-button" disabled={disabled} onClick={() => { void checkConfiguration(); void send(failed.question, failed.mode, failed.selection); }}>{t('chatRetry')}</button>}
-    <p className="small muted">{t('chatPrivacy')}</p>
+    <p className="small muted">{t(remoteProvider ? 'chatPrivacyRemote' : 'chatPrivacy')}</p>
   </section>;
 }

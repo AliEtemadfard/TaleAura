@@ -24,28 +24,38 @@ npm run preview
 
 Preview uses `http://127.0.0.1:4173/`. Keep the same host/port for your library: IndexedDB is origin-specific. Build includes type checking. Dev/build pre-scripts prepare local PDF.js worker resources and license notices. Reading/extraction need no model or key.
 
-## Configure the companion
+## Configure the companion (free API, no Ollama installation)
 
-**Proposed implementation choice, implemented:** one local Ollama integration through a minimal loopback Node relay. No new framework/runtime dependency, hosted service, automatic model download or cloud provider is introduced. Use a locally installed model with adequate Persian and JSON instruction support; no specific model quality is claimed. Models with weak structured-output support can produce withheld answers.
+**Confirmed amendment:** use a free remote API without installing a local model. **Proposed choice, implemented:** OpenRouter with `openrouter/free`, through the existing local relay. The [official free router](https://openrouter.ai/docs/guides/routing/routers/free-router) selects an available free model supporting the requested features. Model selection/Persian quality can vary; this is not a benchmarked model recommendation. [Free usage limits](https://openrouter.ai/docs/api/reference/limits) and capacity apply; do not assume unlimited service or account/region availability.
 
-1. Install/run Ollama separately and make a suitable **local** model available. The [official chat API](https://docs.ollama.com/api/chat) is the integration reference. Model installation/inference was not performed during verification; no hardware/latency guarantee is made.
-2. Copy the tracked empty example and edit your untracked `.env`:
+1. Create an OpenRouter account and [API key](https://openrouter.ai/settings/keys). Keep the key private: do not paste it into chat, source code or `.env.example`. No purchase or paid model is required by this integration.
+2. If `.env` does not already exist, copy the example, then edit **`.env`**, not `.env.example`:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Set `TALEAURA_OLLAMA_MODEL` to the exact installed local model name. `TALEAURA_OLLAMA_URL` defaults to `http://127.0.0.1:11434`; only loopback origins are supported. `TALEAURA_OLLAMA_API_KEY` is optional for an authenticated local proxy. Never use a `VITE_` variable for credentials. Do not select cloud-backed/billed models without separate authorization.
+Keep `TALEAURA_AI_PROVIDER=openrouter` and `TALEAURA_OPENROUTER_MODEL=openrouter/free`. Fill `TALEAURA_OPENROUTER_API_KEY` only in the ignored `.env`. Never use a `VITE_` variable for credentials. The key stays in the Node relay; the browser receives only configuration availability/provider name. Do not overwrite an existing `.env` when updating settings.
 
-3. In a separate terminal, start the relay, then keep Vite dev or preview running:
+3. Run the relay and app in two terminals:
 
 ```powershell
 npm run companion
 ```
 
-The relay binds to `127.0.0.1:8787`; Vite proxies `/api/companion`. Restart the relay after changing `.env`. Without a configured model or running relay, the companion shows localized setup/error guidance and the PDF reader remains usable. No canned/test-double answer is presented as real AI. Submission/retry rechecks availability; no page reload is required after starting the relay.
+```powershell
+npm run dev
+```
 
-This is a **single-user local application**. The browser owns book/K state; the relay revalidates envelopes but is not a hosted authorization service. Keep it on loopback. Hosting/authentication/server-owned K and remote processing are outside Phase 3.
+The relay binds to `127.0.0.1:8787`; Vite proxies `/api/companion`. Restart the relay after changing `.env`. No model download/GPU/Ollama installation is needed for OpenRouter. Without a key or running relay, localized guidance appears and reading remains available. Submission/retry rechecks availability; no page reload is required after starting the relay.
+
+**Free-only enforcement:** the relay accepts only `openrouter/free` or an explicit available `vendor/model:free` ID, sends zero prompt/completion price caps, and never configures a paid fallback, web/plugin tool or automatic retry. Rate limits get a localized wait/retry message. Never enable billing to work around an application error; service availability is not guaranteed. The API endpoint is fixed HTTPS, not a browser-supplied proxy URL.
+
+**Remote data:** only K-bounded excerpts, the current question and eligible recent chat are sent to OpenRouter and its selected provider; no PDF file is uploaded. The UI discloses this. Routing requests `data_collection: deny` and parameter support; restrictive privacy filtering may leave no endpoint. This is not a zero-retention guarantee: [OpenRouter/provider policies](https://openrouter.ai/docs/guides/privacy/data-collection) and account settings still apply. No account key, live inference, regional availability or model quality was tested; checks use synthetic fetch/provider doubles.
+
+**Optional Ollama:** to keep inference local, set `TALEAURA_AI_PROVIDER=ollama`, set `TALEAURA_OLLAMA_MODEL` to an already installed model and optionally configure the loopback `TALEAURA_OLLAMA_URL`/local-proxy key. Old Ollama-only `.env` files remain supported when no provider selector is present. No automatic fallback sends local prompts to a remote provider.
+
+This remains a **single-user local application**. The browser owns book/K state; the local relay is not a hosted authorization service. Hosting/authentication/server-owned K and deployment remain outside Phase 3.
 
 ## Read, confirm and ask
 
@@ -64,7 +74,7 @@ This is a **single-user local application**. The browser owns book/K state; the 
 - Each source retains document/generation, physical page, stable block/window ID and raw offsets. Unknown citation IDs and quotes absent from cited supplied passages are rejected by both client and relay. Exact quote checks establish provenance, **not semantic entailment**; pretrained knowledge/hallucinated interpretation remains a live-model evaluation limitation, not an absolute spoiler guarantee.
 - IndexedDB v3 preserves books/PDFs/preferences/V/K/F and Phase 2 extraction stores, adding per-book conversation epochs/history. Incremental extraction, instance/generation write guards and deletion cleanup are retained. Regeneration clears chat and invalidates partial offsets conservatively; original PDF bytes are unchanged. Browser migration/race behavior remains NOT TESTED.
 - PDF.js raw items/native coordinates, ordered raw text, normalized text and explicit length-changing code-point maps remain separate. Single-column ordering can fail on columns, tables, marginalia, mixed direction or unusual encodings. Non-horizontal pages are excluded from companion retrieval. Precise highlighting is not implemented.
-- The relay has one concurrent request, a 90-second provider timeout and no automatic retries. Only bounded eligible excerpts/recent chat are sent to the configured local model on submission. No document/prompt/key logging or server chat storage is added; optional credentials remain relay-only. No model HTML or external links are rendered.
+- The relay has one concurrent request, a 90-second provider timeout and no automatic retries. Only bounded eligible excerpts/recent chat are sent to the selected configured provider on submission. No document/prompt/key logging or server chat storage is added; optional credentials remain relay-only. No model HTML or external links are rendered.
 - Browser storage cleanup/private mode/quota eviction can remove the library; retain original PDFs. Reopening/reloading needs the local app server; no PWA/cloud-sync/offline-installation promise. No images, audio, OCR, translation learning, agents, paid calls or deployment.
 
 ## Verification
@@ -75,9 +85,9 @@ npm run check:companion
 npm run build
 ```
 
-**Verified:** original Persian PDF extraction (6 pages, 16 blocks, 45 mapped items), original items/coordinates/raw spans, stable IDs and length-changing normalization. Focused companion tests use synthetic text and a clearly test-only provider double: K-before-ranking/partial spans, V/F independence, other-book isolation, backward history gating, citation/quote allowlists, deferred stale delivery and actual local HTTP missing-configuration/origin checks. Production build includes type checking. No test framework was added. Local document links, UTF-8/Persian strings and publication exclusions were reviewed.
+**Verified:** original Persian PDF extraction (6 pages, 16 blocks, 45 mapped items), original items/coordinates/raw spans, stable IDs and length-changing normalization. Focused companion tests use synthetic text and a clearly test-only provider double: K-before-ranking/partial spans, V/F independence, other-book isolation, backward history gating, citation/quote allowlists, deferred stale delivery and actual local HTTP missing-configuration/origin checks. Remote-adapter tests use a synthetic fetch double to check the fixed API URL, server-only authorization, JSON format, free-only model restriction, zero price caps and rate-limit mapping; they never call a live provider. Production build includes type checking. No test framework was added. Local document links, UTF-8/Persian strings and publication exclusions were reviewed.
 
-**NOT TESTED:** browser rendering/interaction, Persian/English RTL/LTR/mobile layout, citation navigation/focus, IndexedDB upgrade/persistence/restart/deletion/cross-tab races, responsiveness, real Ollama/model quality, claim-level grounding/spoilers and latency. CLI success is not browser or live-model evidence. The Phase 2 extractor remains unchanged; its reader integration is build-checked, not manually exercised.
+**NOT TESTED:** browser rendering/interaction, Persian/English RTL/LTR/mobile layout, citation navigation/focus, IndexedDB upgrade/persistence/restart/deletion/cross-tab races, responsiveness, real OpenRouter/Ollama model quality or account/region access, claim-level grounding/spoilers and latency. CLI success is not browser or live-model evidence. The Phase 2 extractor remains unchanged; its reader integration is build-checked, not manually exercised.
 
 ## Documents
 
