@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { ProxyAgent } from 'undici';
 import { loadCompanion } from './load-companion.mjs';
 
 const MAX_BODY = 100_000;
@@ -41,6 +42,16 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
   if (!['http:', 'https:'].includes(endpoint.protocol) || !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname) || endpoint.username || endpoint.password || endpoint.pathname !== '/' || endpoint.search || endpoint.hash) throw new Error('Use a loopback Ollama origin');
   const configured = !!model && (providerName === 'ollama' || (typeof config.key === 'string' && config.key.trim().length > 0));
   if (providerName === 'openrouter' && config.key?.startsWith('nvapi-')) throw new Error('NVIDIA keys require TALEAURA_AI_PROVIDER=nvidia');
+  // Opt in per relay, never globally: local Vite/status/Ollama traffic stays local.
+  // Node 20 fetch does not inherit the Windows system proxy automatically.
+  let dispatcher;
+  if (providerName !== 'ollama' && config.proxy?.trim()) {
+    try {
+      const proxy = new URL(config.proxy.trim());
+      if (!['http:', 'https:'].includes(proxy.protocol) || proxy.pathname !== '/' || proxy.search || proxy.hash) throw new Error();
+      dispatcher = new ProxyAgent(proxy);
+    } catch { throw new Error('Use an HTTP(S) proxy origin in TALEAURA_HTTPS_PROXY'); }
+  }
   const origins = new Set(['http://127.0.0.1:5173', 'http://localhost:5173', 'http://127.0.0.1:4173', 'http://localhost:4173']);
   let busy = false;
   const provider = dependencies.provider || (async (messages, signal) => {
@@ -52,7 +63,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
           : { provider: { require_parameters: true, data_collection: 'deny', max_price: { prompt: 0, completion: 0 } } }) };
     const response = await (dependencies.fetch || fetch)(url, {
       method: 'POST', signal, redirect: 'error', headers: { 'Content-Type': 'application/json', ...(config.key ? { Authorization: `Bearer ${config.key}` } : {}) },
-      body: JSON.stringify(body),
+      body: JSON.stringify(body), ...(dispatcher ? { dispatcher } : {}),
     });
     if (!response.ok) {
       if (response.status === 429) throw new service.CompanionError('chatRateLimit');
@@ -74,7 +85,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     try { return JSON.parse(remote ? data.choices?.[0]?.message?.content : data.message.content); }
     catch { throw new service.CompanionError('chatInvalidAnswer'); }
   });
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     const send = (status, data) => {
       if (!res.destroyed) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(data)); }
     };
@@ -99,13 +110,15 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
       send(key === 'chatInvalidRequest' ? 400 : 502, { error: key });
     } finally { clearTimeout(timeout); res.off('close', disconnected); busy = false; }
   });
+  server.once('close', () => { void dispatcher?.destroy().catch(() => {}); });
+  return server;
 }
 
 export async function createConfiguredCompanionServer() {
   try { process.loadEnvFile(fileURLToPath(new URL('../.env', import.meta.url))); } catch (error) { if (error.code !== 'ENOENT') throw new Error('Unable to read local environment configuration'); }
   // Explicit selection wins; preserve older provider-specific configurations.
   const provider = process.env.TALEAURA_AI_PROVIDER || (process.env.TALEAURA_NVIDIA_API_KEY || process.env.NVIDIA_API_KEY ? 'nvidia' : process.env.TALEAURA_OLLAMA_MODEL ? 'ollama' : process.env.TALEAURA_OPENROUTER_API_KEY ? 'openrouter' : 'nvidia');
-  return createCompanionServer({ provider, url: process.env.TALEAURA_OLLAMA_URL,
+  return createCompanionServer({ provider, url: process.env.TALEAURA_OLLAMA_URL, proxy: process.env.TALEAURA_HTTPS_PROXY,
     model: provider === 'nvidia' ? process.env.TALEAURA_NVIDIA_MODEL : provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_MODEL : process.env.TALEAURA_OLLAMA_MODEL,
     key: provider === 'nvidia' ? process.env.TALEAURA_NVIDIA_API_KEY || process.env.NVIDIA_API_KEY : provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_API_KEY : process.env.TALEAURA_OLLAMA_API_KEY });
 }

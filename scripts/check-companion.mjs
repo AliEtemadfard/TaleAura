@@ -1,6 +1,7 @@
 // Synthetic fixtures/provider doubles ONLY; no live inference, files or personal text.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { loadCompanion } from './load-companion.mjs';
 import { createCompanionServer, NVIDIA_MODEL } from './companion-server.mjs';
 
@@ -111,6 +112,7 @@ await withServer({ provider: 'openrouter', key: 'synthetic-key' }, { fetch: asyn
   assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions');
   assert.equal(options.headers.Authorization, 'Bearer synthetic-key');
   assert.equal(options.redirect, 'error');
+  assert.equal(options.dispatcher, undefined);
   const body = JSON.parse(options.body);
   assert.equal(body.model, 'openrouter/free');
   assert.deepEqual(body.response_format, { type: 'json_object' });
@@ -175,5 +177,48 @@ for (const choice of [
     assert.equal(result.error, 'chatInvalidAnswer'); assert.equal(result.answer, undefined);
   });
 }
+// A configured proxy changes transport only, never the provider URL or payload.
+for (const proxy of ['socks5://127.0.0.1:9', 'http://127.0.0.1:9/private', 'http://127.0.0.1:9/?secret=hidden']) {
+  await assert.rejects(createCompanionServer({ provider: 'nvidia', key: 'synthetic-key', proxy }), /^Error: Use an HTTP\(S\) proxy origin in TALEAURA_HTTPS_PROXY$/);
+}
+await withServer({ provider: 'nvidia', key: 'synthetic-key', proxy: 'http://127.0.0.1:9' }, { fetch: async (url, options) => {
+  assert.ok(options.dispatcher);
+  assert.equal(url, 'https://integrate.api.nvidia.com/v1/chat/completions');
+  assert.equal(options.headers.Authorization, 'Bearer synthetic-key');
+  assert.equal(JSON.parse(options.body).model, NVIDIA_MODEL);
+  return Response.json({ choices: [{ message: { content: JSON.stringify(answerFor(request)) } }] });
+} }, async base => {
+  const status = await (await fetch(base + '/api/companion/status')).json();
+  assert.deepEqual(status, { service: 'taleaura-companion', configured: true, provider: 'nvidia' });
+  const result = await (await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) })).json();
+  assert.deepEqual(result.answer, answerFor(request));
+});
+await withServer({ provider: 'ollama', model: 'synthetic-local', proxy: 'http://127.0.0.1:9' }, { fetch: async (url, options) => {
+  assert.equal(new URL(url).hostname, '127.0.0.1');
+  assert.equal(options.dispatcher, undefined);
+  return Response.json({ message: { content: JSON.stringify(answerFor(request)) } });
+} }, async base => {
+  const result = await (await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) })).json();
+  assert.deepEqual(result.answer, answerFor(request));
+});
+// Real local CONNECT rejection: no TLS/provider call, leaked key or direct retry.
+let tunnels = 0;
+const proxyServer = createServer();
+proxyServer.on('connect', (req, socket) => {
+  tunnels++;
+  assert.equal(req.url, 'integrate.api.nvidia.com:443');
+  assert.ok(!JSON.stringify(req.headers).includes('synthetic-key'));
+  socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+});
+proxyServer.listen(0, '127.0.0.1'); await once(proxyServer, 'listening');
+try {
+  await withServer({ provider: 'nvidia', key: 'synthetic-key', proxy: `http://127.0.0.1:${proxyServer.address().port}` }, {}, async base => {
+    const response = await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request), signal: AbortSignal.timeout(5000) });
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { error: 'chatUnavailable' });
+    assert.equal(tunnels, 1);
+  });
+} finally { await new Promise(resolve => proxyServer.close(resolve)); }
 console.log('PASS: K/source/history/delivery guards; bounded context; local HTTP relay; NVIDIA exact-model/non-thinking JSON adapter and private-reasoning exclusion; free-only OpenRouter; missing config, wrong-provider key, credential/API-permission/HTML-gateway/model/quota and origin errors (synthetic provider/fetch only).');
+console.log('PASS: remote-only explicit proxy; private status; local Ollama bypass; invalid proxy rejection; local CONNECT failure without credentials or direct fallback.');
 console.log('NOT TESTED: live model quality, browser UI/RTL/LTR/navigation, IndexedDB migration/persistence and cross-tab races. No paid or live provider call was made.');
