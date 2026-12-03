@@ -71,7 +71,7 @@ export function normalizePersian(raw: string, rawBase = 0) {
 
 // Conservative range conversion: an expanded ligature/collapsed whitespace run
 // maps to its full original span. Normalized indexes are never raw indexes.
-export function rawRangeForNormalized(block: TextBlock, start: number, end: number) {
+export function rawRangeForNormalized(block: Pick<TextBlock, 'normalizedText' | 'normalizationMap'>, start: number, end: number) {
   if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > codePointLength(block.normalizedText)) return null;
   const spans = block.normalizationMap.filter(span => span.normalizedStart < end && span.normalizedEnd > start);
   if (!spans.length) return null;

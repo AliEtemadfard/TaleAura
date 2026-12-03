@@ -75,6 +75,10 @@ export const en = {
   chatStale: 'The book, boundary, text generation or conversation changed. The previous request was discarded. Ask again.',
   chatBusy: 'Another question is still being processed. Wait, then retry.', chatTimeout: 'The companion timed out. You can retry intentionally.',
   chatInvalidAnswer: 'The model returned an answer with invalid formatting, sources or quotation. It was withheld. This is an answer-validation error, not an API-key error. You can retry.',
+  chatAnswerFormat: 'The model response did not match the required answer format. You can retry; this is not an API-key error.',
+  chatAnswerSources: 'The model cited a source that was not supplied for this question. The answer was withheld. Select the relevant book passage and ask again.',
+  chatAnswerQuote: 'The model quotation could not be matched to its cited passage. The answer was withheld. Select the relevant passage in Book text and ask again.',
+  chatAnswerTruncated: 'The model response ended before it was complete. Try asking for a shorter answer.',
   chatInvalidRequest: 'The request could not be validated. Reload the book and try again.', chatQuestionLimit: 'Enter a question of at most 1,200 characters.',
   chatStorageError: 'Conversation storage failed. Check browser storage, then retry. No unsaved answer is shown.',
   chatGated: 'Some saved messages are hidden because they do not belong to the current reading boundary or text generation.',
@@ -169,6 +173,10 @@ const fa: Record<MessageKey, string> = {
   chatStale: 'کتاب، محدوده، نوبت استخراج یا گفت‌وگو تغییر کرد. درخواست قبلی کنار گذاشته شد. دوباره بپرسید.',
   chatBusy: 'پرسش دیگری هنوز در حال پردازش است. کمی صبر کنید و دوباره تلاش کنید.', chatTimeout: 'زمان پاسخ همراه تمام شد. در صورت تمایل دوباره تلاش کنید.',
   chatInvalidAnswer: 'قالب، منبع یا نقل‌قولِ پاسخ مدل معتبر نبود و پاسخ نمایش داده نشد. این خطای اعتبارسنجی پاسخ است، نه خطای کلید API. می‌توانید دوباره تلاش کنید.',
+  chatAnswerFormat: 'پاسخ مدل با قالب موردنیاز سازگار نبود. می‌توانید دوباره تلاش کنید؛ این خطای کلید API نیست.',
+  chatAnswerSources: 'مدل به منبعی ارجاع داد که برای این پرسش ارسال نشده بود و پاسخ نمایش داده نشد. بخش مربوط را از متن کتاب انتخاب کنید و دوباره بپرسید.',
+  chatAnswerQuote: 'نقل‌قول مدل در منبعِ ارجاع‌شده پیدا نشد و پاسخ نمایش داده نشد. بخش مربوط را در «متن کتاب» انتخاب کنید و دوباره بپرسید.',
+  chatAnswerTruncated: 'پاسخ مدل پیش از کامل شدن قطع شد. پرسش را با درخواست پاسخ کوتاه‌تر دوباره مطرح کنید.',
   chatInvalidRequest: 'درخواست معتبر نبود. کتاب را دوباره باز کنید و تلاش کنید.', chatQuestionLimit: 'پرسشی با حداکثر ۱۲۰۰ نویسه وارد کنید.',
   chatStorageError: 'گفت‌وگو ذخیره نشد. حافظهٔ مرورگر را بررسی و دوباره تلاش کنید. پاسخ ذخیره‌نشده نمایش داده نمی‌شود.',
   chatGated: 'بعضی پیام‌های ذخیره‌شده با محدودهٔ فعلی یا نوبت استخراج سازگار نیستند و نمایش داده نمی‌شوند.',
@@ -187,6 +195,14 @@ export function translator(language: Language): Translate {
     for (const [name, value] of Object.entries(values)) message = message.replaceAll(`{${name}}`, String(value));
     return message;
   };
+}
+
+export function answerValidationMessage(reason?: string): MessageKey {
+  if (reason === 'format' || reason === 'schema') return 'chatAnswerFormat';
+  if (reason === 'sources') return 'chatAnswerSources';
+  if (reason === 'quote') return 'chatAnswerQuote';
+  if (reason === 'truncated') return 'chatAnswerTruncated';
+  return 'chatInvalidAnswer';
 }
 
 export function parsePage(value: string) {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { askCompanion, buildRequest, comparePosition, CompanionError, identityOf, memoryAllowed, passageAllowed, sameRequest, turnAllowed, type Mode, type Passage, type Selection, type Snapshot, type Turn } from './companion';
 import { clearConversation, getBook, getChatState, getCompanionSnapshot, saveChatTurn, setBoundary, subscribeCompanion, type Book } from './storage';
-import { parsePage, translator, type Language, type MessageKey } from './i18n';
+import { answerValidationMessage, parsePage, translator, type Language, type MessageKey } from './i18n';
 
 const errorKeys = new Set<MessageKey>(['chatSetup', 'chatUnavailable', 'chatBusy', 'chatTimeout', 'chatInvalidAnswer', 'chatInvalidRequest', 'chatStale', 'chatSelectionOutside', 'chatNoText', 'chatQuestionLimit', 'chatBoundaryError', 'chatStorageError', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatModelUnavailable', 'chatGatewayDenied']);
 export default function CompanionPanel({ book, pageIndex, language, selection, removeSelection, showSource }: {
@@ -111,7 +111,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
         const response = await fetch('/api/companion/ask', { method: 'POST', signal,
           headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) });
         const result = await response.json();
-        if (!response.ok) throw new CompanionError(errorKeys.has(result.error) ? result.error : 'chatUnavailable');
+        if (!response.ok) throw new CompanionError(errorKeys.has(result.error) ? result.error : 'chatUnavailable', result.reason);
         if (!sameRequest(result.identity, expected)) throw new CompanionError('chatStale');
         return result.answer;
       }, controller.signal, async () => {
@@ -126,7 +126,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
       if (alive.current && !controller.signal.aborted) { setConfigured(true); setDraft(''); await refresh(); }
     } catch (error) {
       if (alive.current && inFlight.current === controller) {
-        const key = error instanceof CompanionError && errorKeys.has(error.key as MessageKey) ? error.key as MessageKey : error instanceof DOMException && error.name === 'AbortError' ? 'chatStale' : 'chatUnavailable';
+        const key = error instanceof CompanionError && error.key === 'chatInvalidAnswer' ? answerValidationMessage(error.reason) : error instanceof CompanionError && errorKeys.has(error.key as MessageKey) ? error.key as MessageKey : error instanceof DOMException && error.name === 'AbortError' ? 'chatStale' : 'chatUnavailable';
         setIssue(key); if (key !== 'chatStale') setFailed({ question, mode, selection: selected });
         if (key === 'chatSetup') setConfigured(false);
       }

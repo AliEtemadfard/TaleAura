@@ -63,6 +63,37 @@ assert.throws(() => c.validateAnswer(invented, request.passages), e => e.reason 
 assert.throws(() => c.validateAnswer(badQuote, request.passages), e => e.reason === 'quote');
 assert.throws(() => c.validateAnswer({ kind: 'answer', sentences: [null] }, request.passages), e => e.reason === 'schema');
 
+// Equivalent PDF typography is resolved through code-point source maps, not
+// fuzzy text repair. The displayed/saved quote is the exact ORIGINAL substring.
+function quoteCase(raw, quote) {
+  const source = { ...request.passages[0], text: raw, rawStart: 40, rawEnd: 40 + cp(raw) };
+  const answer = { kind: 'answer', sentences: [{ ...answerFor(request).sentences[0], sourceIds: [source.id], quote }] };
+  return { source, answer, validate: () => c.validateAnswer(answer, [source]) };
+}
+for (const [raw, quote, expected] of [
+  ['😀 ليلا\r\nكنار   كلبه نشست.', 'لیلا کنار کلبه نشست.', 'ليلا\r\nكنار   كلبه نشست.'],
+  ['پیش‌گفتار. ﻻله کنار پنجره نشست.', 'لاله کنار پنجره نشست.', 'ﻻله کنار پنجره نشست.'],
+  ['لیلا\n\nکنار\tپنجره نشست.', 'لیلا کنار پنجره نشست.', 'لیلا\n\nکنار\tپنجره نشست.'],
+]) {
+  const fixture = quoteCase(raw, quote), canonical = fixture.validate();
+  assert.equal(canonical.sentences[0].quote, expected);
+  assert.ok(raw.includes(canonical.sentences[0].quote));
+  assert.deepEqual(c.validateAnswer(canonical, [fixture.source]), canonical);
+  assert.equal(fixture.source.text, raw);
+}
+for (const [raw, quote] of [
+  ['لیلا کنار پنجره نشست.', 'لیلا کنار در نشست.'], // a changed fact
+  ['شمارهٔ اتاق ۱۲ بود.', 'شمارهٔ اتاق ۱۳ بود.'], // changed digits
+  ['ليلا کنار پنجره نشست. سپس ليلا کنار پنجره نشست.', 'لیلا کنار پنجره نشست.'], // ambiguous normalized span
+  ['ﻻم به باغ رفت.', 'ام به باغ رفت.'], // cannot take half of a ligature
+  ['ليلا کنار پنجره نشست.', 'لیلا کنار پنجره نشست. راز آینده'], // absent suffix / outside supplied text
+  ['می‌رود کنار پنجره.', 'میرود کنار پنجره.'], // ZWNJ is not discarded
+]) assert.throws(() => quoteCase(raw, quote).validate(), e => e.reason === 'quote');
+const multiVariant = quoteCase('ليلا کنار پنجره نشست.', 'لیلا کنار پنجره نشست.');
+const otherVariant = { ...multiVariant.source, id: 'second-source', text: 'لیلا\nکنار پنجره نشست.' };
+multiVariant.answer.sentences[0].sourceIds.push(otherVariant.id);
+assert.throws(() => c.validateAnswer(multiVariant.answer, [multiVariant.source, otherVariant]), e => e.reason === 'quote');
+
 // Compact model IDs resolve to original source spans; unknown aliases still fail.
 const wire = JSON.parse(c.modelMessages(request)[1].content);
 assert.equal(wire.quotedPassages[0].id, 'S1');
@@ -242,8 +273,23 @@ for (const choice of [
   await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { fetch: async () => Response.json({ choices: [choice] }) }, async base => {
     const result = await (await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) })).json();
     assert.equal(result.error, 'chatInvalidAnswer'); assert.equal(result.answer, undefined);
+    assert.equal(result.reason, choice.finish_reason === 'length' ? 'truncated' : choice.message.content === 'not valid JSON' ? 'format' : 'schema');
   });
 }
+await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { provider: async () => badQuote }, async base => {
+  const response = await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) });
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), { error: 'chatInvalidAnswer', reason: 'quote' });
+});
+const spacedRequest = structuredClone(request);
+spacedRequest.passages[0].text = 'ليلا\nکنار پنجره نشست.';
+spacedRequest.passages[0].rawEnd = spacedRequest.passages[0].rawStart + cp(spacedRequest.passages[0].text);
+await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { provider: async () => shortAnswer }, async base => {
+  const response = await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(spacedRequest) });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.answer.sentences[0].quote, spacedRequest.passages[0].text);
+});
 // Non-matching names are ordinary conversation outcomes, never raw model text.
 await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { fetch: async (_url, options) => {
   assert.equal(JSON.parse(options.body).response_format.type, 'json_schema');
@@ -319,4 +365,5 @@ console.log('PASS: K/source/history/delivery guards; bounded context; local HTTP
 console.log('PASS: remote-only explicit proxy; private status; local Ollama bypass; invalid proxy rejection; local CONNECT failure without credentials or direct fallback.');
 console.log('PASS: persisted per-book source-linked memory across chat truncation/JSON restore; memory/source/epoch/K gates; viewed page context; short citation IDs mapped to canonical spans; invalid format/source/quote reasons.');
 console.log('PASS: NVIDIA required JSON schema and source-ID allowlist; malformed fields still rejected; unknown Latin name yields a normal clarification; K-clipped Latin/Persian name ranking preserves raw sources.');
+console.log('PASS: mapped Persian/Arabic typography and PDF whitespace quotations restore exact original spans; astral/ligature mapping; ambiguous/partial/changed/multi-source/unread-suffix quotes rejected; safe HTTP rejection reasons.');
 console.log('NOT TESTED: live model quality, browser UI/RTL/LTR/navigation, IndexedDB migration/persistence and cross-tab races. No paid or live provider call was made.');

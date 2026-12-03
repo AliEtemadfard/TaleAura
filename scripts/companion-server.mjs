@@ -108,7 +108,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     } catch (error) {
       if (error instanceof service.CompanionError && error.key === 'chatInvalidAnswer') console.warn(`[companion] ${providerName}: answer rejected (${error.reason || 'schema'})`);
       const key = error instanceof service.CompanionError && ['chatInvalidAnswer', 'chatInvalidRequest', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatGatewayDenied', 'chatModelUnavailable'].includes(error.key) ? error.key : controller.signal.aborted ? 'chatTimeout' : 'chatUnavailable';
-      send(key === 'chatInvalidRequest' ? 400 : 502, { error: key });
+      send(key === 'chatInvalidRequest' ? 400 : 502, { error: key, ...(key === 'chatInvalidAnswer' ? { reason: error.reason || 'schema' } : {}) });
     } finally { clearTimeout(timeout); res.off('close', disconnected); busy = false; }
   });
   server.once('close', () => { void dispatcher?.destroy().catch(() => {}); });
