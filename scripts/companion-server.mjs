@@ -81,9 +81,9 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     }
     const data = await boundedResponse(response);
     if (data.error) throw new Error('provider-unavailable');
-    if (remote && data.choices?.[0]?.finish_reason === 'length') throw new service.CompanionError('chatInvalidAnswer');
+    if (remote && data.choices?.[0]?.finish_reason === 'length') throw new service.CompanionError('chatInvalidAnswer', 'truncated');
     try { return JSON.parse(remote ? data.choices?.[0]?.message?.content : data.message.content); }
-    catch { throw new service.CompanionError('chatInvalidAnswer'); }
+    catch { throw new service.CompanionError('chatInvalidAnswer', 'format'); }
   });
   const server = createServer(async (req, res) => {
     const send = (status, data) => {
@@ -106,6 +106,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
       const answer = await service.askCompanion(request, provider, controller.signal);
       send(200, { identity: request.identity, answer });
     } catch (error) {
+      if (error instanceof service.CompanionError && error.key === 'chatInvalidAnswer') console.warn(`[companion] ${providerName}: answer rejected (${error.reason || 'schema'})`);
       const key = error instanceof service.CompanionError && ['chatInvalidAnswer', 'chatInvalidRequest', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatGatewayDenied', 'chatModelUnavailable'].includes(error.key) ? error.key : controller.signal.aborted ? 'chatTimeout' : 'chatUnavailable';
       send(key === 'chatInvalidRequest' ? 400 : 502, { error: key });
     } finally { clearTimeout(timeout); res.off('close', disconnected); busy = false; }

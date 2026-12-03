@@ -59,6 +59,55 @@ const invented = answerFor(request); invented.sentences[0].sourceIds = ['invente
 assert.throws(() => c.validateAnswer(invented, request.passages), /chatInvalidAnswer/);
 const badQuote = answerFor(request); badQuote.sentences[0].quote = 'جمله‌ای که در متن وجود ندارد';
 assert.throws(() => c.validateAnswer(badQuote, request.passages), /chatInvalidAnswer/);
+assert.throws(() => c.validateAnswer(invented, request.passages), e => e.reason === 'sources');
+assert.throws(() => c.validateAnswer(badQuote, request.passages), e => e.reason === 'quote');
+assert.throws(() => c.validateAnswer({ kind: 'answer', sentences: [null] }, request.passages), e => e.reason === 'schema');
+
+// Compact model IDs resolve to original source spans; unknown aliases still fail.
+const wire = JSON.parse(c.modelMessages(request)[1].content);
+assert.equal(wire.quotedPassages[0].id, 'S1');
+assert.equal(wire.quotedPassages[0].pdfPage, 1);
+assert.equal(wire.readerPosition.viewedPdfPage, 3);
+assert.equal(wire.readerPosition.confirmedWholePages, 1);
+const shortAnswer = answerFor(request); shortAnswer.sentences[0].sourceIds = ['S1'];
+assert.deepEqual(await c.askCompanion(request, async () => shortAnswer, new AbortController().signal), answerFor(request));
+const unknownAlias = answerFor(request); unknownAlias.sentences[0].sourceIds = ['S999'];
+await assert.rejects(c.askCompanion(request, async () => unknownAlias, new AbortController().signal), /chatInvalidAnswer/);
+
+// Book memory survives chat truncation/serialization, but not an ineligible epoch,
+// source mutation, different book, regenerated extraction or lowered K.
+const memoryTurn = { ...earlyTurn, createdAt: 1, coverage: request.coverage, mode: 'question' };
+let saved = c.rememberTurn({ ...snapshot.conversation, turns: [], memory: [] }, memoryTurn);
+assert.equal(saved.memory.length, 1);
+saved = c.rememberTurn(saved, { ...memoryTurn, id: 'duplicate' });
+assert.equal(saved.memory.length, 1);
+const interpretation = structuredClone(memoryTurn); interpretation.id = 'interpretation'; interpretation.answer.sentences[0].interpretation = true;
+assert.equal(c.rememberTurn(saved, interpretation).memory.length, 1);
+for (let i = 0; i < 105; i++) saved = c.rememberTurn(saved, { ...memoryTurn, id: `later-${i}`, answer: { kind: 'unsupported', sentences: [] } });
+assert.equal(saved.turns.length, 100);
+assert.ok(!saved.turns.some(t => t.id === memoryTurn.id));
+assert.equal(saved.memory.length, 1);
+const restored = { ...snapshot, conversation: JSON.parse(JSON.stringify(saved)) };
+const remembered = c.buildRequest(restored, request.question, 'question');
+assert.equal(remembered.memory.length, 1);
+assert.ok(remembered.memory[0].sourceIds.every(id => remembered.passages.some(p => p.id === id)));
+assert.equal(JSON.parse(c.modelMessages(remembered)[1].content).savedMemory[0].sourceIds[0], 'S1');
+for (const identity of [
+  { ...request.identity, documentId: 'different-book' },
+  { ...request.identity, instanceId: 'replacement-book' },
+  { ...request.identity, generationId: 'regenerated' },
+  { ...request.identity, conversationEpoch: 'cleared' },
+  { ...request.identity, boundary: { pdf_page_index: 0, offset: 2 } },
+]) assert.equal(c.memoryAllowed(saved.memory[0], identity), false);
+assert.throws(() => c.rememberTurn({ ...saved, epoch: 'cleared' }, memoryTurn), /chatStale/);
+const changedSource = structuredClone(restored); changedSource.pages[0].rawText = 'متن جایگزین';
+assert.equal(c.buildRequest(changedSource, request.question, 'question').memory.length, 0);
+const invalidMemory = structuredClone(remembered); invalidMemory.memory[0].sourceIds = ['unknown'];
+assert.throws(() => c.validateRequest(invalidMemory), /chatInvalidRequest/);
+const freshConversation = { ...saved, epoch: 'cleared', turns: [], memory: [] };
+assert.equal(c.buildRequest({ ...snapshot, conversation: freshConversation }, request.question, 'question').memory.length, 0);
+const invalidView = { ...request, viewPageIndex: -1 };
+assert.throws(() => c.validateRequest(invalidView), /chatInvalidRequest/);
 assert.deepEqual(c.validateAnswer({ kind: 'boundary', sentences: [{ text: 'untrusted spoiler' }] }, request.passages), { kind: 'boundary', sentences: [] });
 const invalidPassage = structuredClone(request); invalidPassage.passages[0].pdfPageIndex = 1;
 assert.throws(() => c.validateRequest(invalidPassage), /chatInvalidRequest/);
@@ -85,6 +134,15 @@ long.book.reading.K = { pdf_page_index: 3, offset: 0 };
 const summary = c.buildRequest(long, 'خلاصه کن', 'summary');
 assert.ok(summary.coverage.limited); assert.ok(summary.coverage.selectedCharacters <= 8000);
 assert.equal(summary.passages.at(-1).pdfPageIndex, 2);
+// Viewed-page ranking applies only after K clipping, including generic questions.
+const viewed = structuredClone(long); viewed.book.reading.V.pdf_page_index = 0;
+const generic = c.buildRequest(viewed, '؟', 'question');
+assert.equal(generic.passages[0].pdfPageIndex, 0);
+viewed.book.reading.V.pdf_page_index = 2; viewed.book.reading.K.pdf_page_index = 1;
+assert.ok(c.buildRequest(viewed, '؟', 'question').passages.every(p => p.pdfPageIndex === 0));
+// Memory cannot crowd an explicitly selected source out of the evidence budget.
+const selectedEnd = c.retrieve(long, '؟', 'passage', { generationId: long.generationId, pdfPageIndex: 2, rawStart: 0, rawEnd: 100 }, c.retrieve(long, '؟', 'question').passages.map(p => p.id));
+assert.ok(selectedEnd.passages.some(p => p.pdfPageIndex === 2 && p.rawStart === 0));
 
 // Exercise the actual HTTP service boundary, still with a labelled test double.
 async function withServer(config, dependencies, work) {
@@ -221,4 +279,5 @@ try {
 } finally { await new Promise(resolve => proxyServer.close(resolve)); }
 console.log('PASS: K/source/history/delivery guards; bounded context; local HTTP relay; NVIDIA exact-model/non-thinking JSON adapter and private-reasoning exclusion; free-only OpenRouter; missing config, wrong-provider key, credential/API-permission/HTML-gateway/model/quota and origin errors (synthetic provider/fetch only).');
 console.log('PASS: remote-only explicit proxy; private status; local Ollama bypass; invalid proxy rejection; local CONNECT failure without credentials or direct fallback.');
+console.log('PASS: persisted per-book source-linked memory across chat truncation/JSON restore; memory/source/epoch/K gates; viewed page context; short citation IDs mapped to canonical spans; invalid format/source/quote reasons.');
 console.log('NOT TESTED: live model quality, browser UI/RTL/LTR/navigation, IndexedDB migration/persistence and cross-tab races. No paid or live provider call was made.');

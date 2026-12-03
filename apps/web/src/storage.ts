@@ -1,5 +1,5 @@
 import { EXTRACTION_SCHEMA_VERSION, EXTRACTION_VERSION, type ExtractedPage, type ExtractionManifest } from './extraction';
-import { comparePosition, identityOf, sameRequest, type Conversation, type RequestIdentity, type Snapshot, type Turn } from './companion';
+import { comparePosition, identityOf, rememberTurn, sameRequest, type Conversation, type RequestIdentity, type Snapshot, type Turn } from './companion';
 
 export type Zoom = 'width' | number;
 export type Position = { pdf_page_index: number; offset: number };
@@ -268,8 +268,7 @@ export function saveChatTurn(book: Book, turn: Turn) {
   return transaction<boolean>(['books', 'extractions', 'conversations'], 'readwrite', (tx, done) => {
     readChatState(tx, book.id, book.instanceId, state => {
       if (!state || !sameRequest(turn.request, identityOf(state))) { done(false); return; }
-      const turns = [...state.conversation.turns.filter(t => t.id !== turn.id), turn].slice(-100);
-      tx.objectStore('conversations').put({ ...state.conversation, turns }); done(true);
+      tx.objectStore('conversations').put(rememberTurn(state.conversation, turn)); done(true);
     });
   }).then(value => { notifyCompanion(); return value; });
 }

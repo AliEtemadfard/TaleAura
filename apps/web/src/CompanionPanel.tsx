@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { askCompanion, buildRequest, comparePosition, CompanionError, identityOf, passageAllowed, sameRequest, turnAllowed, type Mode, type Passage, type Selection, type Snapshot, type Turn } from './companion';
+import { askCompanion, buildRequest, comparePosition, CompanionError, identityOf, memoryAllowed, passageAllowed, sameRequest, turnAllowed, type Mode, type Passage, type Selection, type Snapshot, type Turn } from './companion';
 import { clearConversation, getBook, getChatState, getCompanionSnapshot, saveChatTurn, setBoundary, subscribeCompanion, type Book } from './storage';
 import { parsePage, translator, type Language, type MessageKey } from './i18n';
 
@@ -104,6 +104,8 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
     try {
       const snapshot = await getCompanionSnapshot(book).catch(() => { throw new CompanionError('chatStorageError'); });
       if (!snapshot || controller.signal.aborted || !sameRequest(expected, identityOf(snapshot))) throw new CompanionError('chatStale');
+      // Use the actually displayed page, including before its view save commits.
+      snapshot.book = { ...snapshot.book, reading: { ...snapshot.book.reading, V: { ...snapshot.book.reading.V, pdf_page_index: pageIndex } } };
       const request = buildRequest(snapshot, question, mode, selected);
       const answer = await askCompanion(request, async (_messages, signal) => {
         const response = await fetch('/api/companion/ask', { method: 'POST', signal,
@@ -149,12 +151,15 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
   }
   const visible = !boundaryBlocked && !clearing && identity ? state!.conversation.turns.filter(turn => turnAllowed(turn, identity)) : [];
   const gated = !!identity && state!.conversation.turns.length > visible.length;
+  const memoryCount = !boundaryBlocked && !clearing && identity ? (state!.conversation.memory ?? []).filter(note => memoryAllowed(note, identity)).length : 0;
   const disabled = pending || boundaryPending || boundaryBlocked || clearing || !identity || !hasBoundary;
 
   return <section className="companion-panel" aria-labelledby="companion-heading">
     <div className="section-heading"><h2 id="companion-heading">{t('companion')}</h2><button className="text-button small" disabled={clearing} onClick={() => setClearPrompt(true)}>{t('chatClear')}</button></div>
     <p className="boundary-status" role="status">{hasBoundary ? t(K.offset > 0 ? 'boundaryPartial' : 'boundary', { page: number(K.pdf_page_index + (K.offset > 0 ? 1 : 0)) }) : t('boundaryStart')}</p>
     <p className="small muted">{t('boundaryHelp')}</p>
+    <p className="small muted" role="status">{t('chatMemoryStatus', { count: number(memoryCount) })}</p>
+    <p className="small muted">{t('chatSessionHelp', { page: number(pageIndex + 1) })}</p>
     <div className="text-panel-tools">
       <button className="quiet-button" disabled={boundaryPending || clearing || pageIndex + 1 < K.pdf_page_index || boundaryBlocked} onClick={() => setBoundaryForm('confirm')}>{t('confirmRead')}</button>
       <button className="text-button" disabled={boundaryPending || clearing || boundaryBlocked} onClick={() => { setBoundaryInput(String(K.pdf_page_index)); setBoundaryForm('correct'); }}>{t('correctBoundary')}</button>
