@@ -58,7 +58,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     const remote = providerName !== 'ollama';
     const url = providerName === 'nvidia' ? 'https://integrate.api.nvidia.com/v1/chat/completions' : providerName === 'openrouter' ? 'https://openrouter.ai/api/v1/chat/completions' : new URL('/api/chat', endpoint);
     const body = providerName === 'ollama' ? { model, messages, stream: false, format: 'json', options: { temperature: 0.1, num_predict: 1000, num_ctx: 16384 } }
-      : { model, messages, stream: false, response_format: { type: 'json_object' }, max_tokens: 1200, temperature: 0.1,
+      : { model, messages, stream: false, response_format: providerName === 'nvidia' ? service.modelResponseFormat(messages) : { type: 'json_object' }, max_tokens: 1200, temperature: 0.1,
         ...(providerName === 'nvidia' ? { chat_template_kwargs: { enable_thinking: false } }
           : { provider: { require_parameters: true, data_collection: 'deny', max_price: { prompt: 0, completion: 0 } } }) };
     const response = await (dependencies.fetch || fetch)(url, {

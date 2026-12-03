@@ -199,7 +199,14 @@ await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { fetch: async (u
   const body = JSON.parse(options.body);
   assert.equal(body.model, NVIDIA_MODEL); assert.equal(body.stream, false);
   assert.equal(body.chat_template_kwargs.enable_thinking, false);
-  assert.deepEqual(body.response_format, { type: 'json_object' });
+  assert.equal(body.response_format.type, 'json_schema');
+  assert.equal(body.response_format.json_schema.strict, true);
+  const schema = body.response_format.json_schema.schema;
+  assert.deepEqual(schema.required, ['kind', 'sentences']);
+  assert.deepEqual(schema.properties.kind.enum, ['answer', 'clarify', 'unsupported', 'boundary']);
+  assert.deepEqual(schema.properties.sentences.items.required, ['text', 'sourceIds', 'quote', 'interpretation']);
+  assert.deepEqual(schema.properties.sentences.items.properties.sourceIds.items.enum, ['S1']);
+  assert.equal(schema.additionalProperties, false);
   assert.equal(body.provider, undefined); assert.equal(body.plugins, undefined); assert.equal(body.tools, undefined);
   assert.ok(!JSON.stringify(body).includes('راز_آینده'));
   return Response.json({ choices: [{ message: { content: JSON.stringify(answerFor(request)), reasoning_content: 'Never forward private reasoning' }, finish_reason: 'stop' }] });
@@ -228,6 +235,8 @@ await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { fetch: async ()
 });
 for (const choice of [
   { message: { content: 'not valid JSON' }, finish_reason: 'stop' },
+  { message: { content: '{}' }, finish_reason: 'stop' },
+  { message: { content: JSON.stringify({ kind: 'answer', sentences: [{ text: 'synthetic malformed sentence' }] }) }, finish_reason: 'stop' },
   { message: { content: JSON.stringify(answerFor(request)) }, finish_reason: 'length' },
 ]) {
   await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { fetch: async () => Response.json({ choices: [choice] }) }, async base => {
@@ -235,6 +244,35 @@ for (const choice of [
     assert.equal(result.error, 'chatInvalidAnswer'); assert.equal(result.answer, undefined);
   });
 }
+// Non-matching names are ordinary conversation outcomes, never raw model text.
+await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { fetch: async (_url, options) => {
+  assert.equal(JSON.parse(options.body).response_format.type, 'json_schema');
+  return Response.json({ choices: [{ message: { content: JSON.stringify({ kind: 'clarify', sentences: [] }) }, finish_reason: 'stop' }] });
+} }, async base => {
+  const response = await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify({ ...request, question: 'شخصیت kharazov در بخش خوانده‌شده کیست؟' }) });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).answer, { kind: 'clarify', sentences: [] });
+});
+
+// Query-only cross-script ranking finds an eligible Persian spelling even when
+// common words match many earlier pages. It never uses the unread occurrence.
+const crossScript = structuredClone(snapshot);
+crossScript.book.pageCount = 20;
+crossScript.book.reading.K = { pdf_page_index: 20, offset: 0 };
+crossScript.book.reading.V.pdf_page_index = 0;
+crossScript.conversation = { ...crossScript.conversation, turns: [], memory: [] };
+crossScript.pages = Array.from({ length: 20 }, (_, i) => page(i, 'شخصیت دیگری در بخش خوانده‌شده نشسته بود.'));
+crossScript.pages[17] = page(17, 'خارازوف نگهبان باغ بود و هر صبح در را باز می‌کرد.');
+const crossQuestion = 'شخصیت kharazov در بخش خوانده‌شده کیست؟';
+const crossRequest = c.buildRequest(crossScript, crossQuestion, 'question');
+assert.ok(crossRequest.passages.some(p => p.pdfPageIndex === 17));
+const crowdedMemorySources = crossScript.pages.slice(0, 12).map(p => `${p.blocks[0].id}:r0-${cp(p.rawText)}`);
+assert.ok(c.retrieve(crossScript, crossQuestion, 'question', undefined, crowdedMemorySources).passages.some(p => p.pdfPageIndex === 17));
+assert.equal(crossScript.pages[17].rawText, 'خارازوف نگهبان باغ بود و هر صبح در را باز می‌کرد.');
+crossScript.book.reading.K = { pdf_page_index: 10, offset: 0 };
+const beforeName = c.buildRequest(crossScript, crossQuestion, 'question');
+assert.ok(beforeName.passages.every(p => p.pdfPageIndex < 10));
+assert.ok(!JSON.stringify(c.modelMessages(beforeName)).includes('خارازوف'));
 // A configured proxy changes transport only, never the provider URL or payload.
 for (const proxy of ['socks5://127.0.0.1:9', 'http://127.0.0.1:9/private', 'http://127.0.0.1:9/?secret=hidden']) {
   await assert.rejects(createCompanionServer({ provider: 'nvidia', key: 'synthetic-key', proxy }), /^Error: Use an HTTP\(S\) proxy origin in TALEAURA_HTTPS_PROXY$/);
@@ -280,4 +318,5 @@ try {
 console.log('PASS: K/source/history/delivery guards; bounded context; local HTTP relay; NVIDIA exact-model/non-thinking JSON adapter and private-reasoning exclusion; free-only OpenRouter; missing config, wrong-provider key, credential/API-permission/HTML-gateway/model/quota and origin errors (synthetic provider/fetch only).');
 console.log('PASS: remote-only explicit proxy; private status; local Ollama bypass; invalid proxy rejection; local CONNECT failure without credentials or direct fallback.');
 console.log('PASS: persisted per-book source-linked memory across chat truncation/JSON restore; memory/source/epoch/K gates; viewed page context; short citation IDs mapped to canonical spans; invalid format/source/quote reasons.');
+console.log('PASS: NVIDIA required JSON schema and source-ID allowlist; malformed fields still rejected; unknown Latin name yields a normal clarification; K-clipped Latin/Persian name ranking preserves raw sources.');
 console.log('NOT TESTED: live model quality, browser UI/RTL/LTR/navigation, IndexedDB migration/persistence and cross-tab races. No paid or live provider call was made.');
