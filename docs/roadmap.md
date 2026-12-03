@@ -2,6 +2,8 @@
 
 Status: **Phases 1–3 implemented, 2026-12-02**. Phase 3 uses bounded lexical retrieval, explicit confirmation/correction, per-book chat and a loopback relay with the selected NVIDIA model, free-only OpenRouter and optional Ollama. Current authorization ends after Phase 3 source publication. One authorized NVIDIA synthetic live smoke passed; no paid upgrade or deployment; browser acceptance/live-model quality remain **NOT TESTED**. Accessible-text PDFs only; no OCR or Phase 2A/2B split. Computer Use is prohibited.
 
+**Current provider blocker (2026-12-03):** NVIDIA returns HTML HTTP 403 for synthetic inference and metadata despite a healthy local relay. Gateway/network denial now has a distinct bilingual error and synthetic regression coverage; the precise external cause remains **Unresolved**. No fallback or automatic live retry is introduced. See [access diagnostic](../README.md#configure-the-companion-nvidia-hosted-api).
+
 Common contracts: [product](product.md), [design](design.md), [architecture](architecture.md), [shared spoiler policy and evaluation](spoiler-policy.md). `V` is viewing position, `K` the active confirmed boundary, `F` the historical maximum; no phase may substitute `V/F` for `K`. Stable sources use document hash, immutable extraction revision, 0-based PDF page index, code-point spans, and boxes where reliable. Printed labels are display metadata.
 
 ## Phase 0 — Product definition and design

@@ -2,6 +2,8 @@
 
 Status: **Phase 3 grounded companion implemented, 2026-12-02**. **Confirmed:** accessible-text PDFs, bilingual interface, explicit K confirmation/correction, bounded lexical retrieval, grounded chat and per-book history. **Proposed implementation choice, now implemented:** a loopback relay supporting the explicitly selected NVIDIA Nemotron model, optional free-only OpenRouter and optional Ollama, disabled until provider settings are present. One authorized synthetic NVIDIA live smoke returned HTTP 200 and a valid citation; broad live-model quality remains NOT TESTED. Browser acceptance and live-model quality remain **NOT TESTED**. See [README](../README.md) for commands.
 
+**Verified access diagnostic, 2026-12-03:** current NVIDIA requests are rejected with an HTML HTTP 403, including non-inference metadata. The local relay remains available; precise upstream cause is **Unresolved**. The UI distinguishes gateway/network denial from API permission denial without inferring an invalid key. The historical successful smoke does not establish current availability; PDF reading remains independent. See [current diagnostic](../README.md#configure-the-companion-nvidia-hosted-api).
+
 ## Audience and value
 
 **Proposed primary audience:** Persian-speaking adults reading novels they already possess as PDFs, on phones and laptops, who want a little help remembering people and events without breaking concentration. A secondary audience is readers returning after a gap. The portfolio audience should be able to inspect engineering decisions, source evidence, evaluation results, and honest limitations.

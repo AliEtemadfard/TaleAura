@@ -3,7 +3,7 @@ import { askCompanion, buildRequest, comparePosition, CompanionError, identityOf
 import { clearConversation, getBook, getChatState, getCompanionSnapshot, saveChatTurn, setBoundary, subscribeCompanion, type Book } from './storage';
 import { parsePage, translator, type Language, type MessageKey } from './i18n';
 
-const errorKeys = new Set<MessageKey>(['chatSetup', 'chatUnavailable', 'chatBusy', 'chatTimeout', 'chatInvalidAnswer', 'chatInvalidRequest', 'chatStale', 'chatSelectionOutside', 'chatNoText', 'chatQuestionLimit', 'chatBoundaryError', 'chatStorageError', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatModelUnavailable']);
+const errorKeys = new Set<MessageKey>(['chatSetup', 'chatUnavailable', 'chatBusy', 'chatTimeout', 'chatInvalidAnswer', 'chatInvalidRequest', 'chatStale', 'chatSelectionOutside', 'chatNoText', 'chatQuestionLimit', 'chatBoundaryError', 'chatStorageError', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatModelUnavailable', 'chatGatewayDenied']);
 export default function CompanionPanel({ book, pageIndex, language, selection, removeSelection, showSource }: {
   book: Book; pageIndex: number; language: Language; selection: Selection | null; removeSelection: () => void; showSource: (page: number) => void;
 }) {

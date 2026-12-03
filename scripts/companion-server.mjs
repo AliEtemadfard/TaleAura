@@ -57,7 +57,14 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     if (!response.ok) {
       if (response.status === 429) throw new service.CompanionError('chatRateLimit');
       if (response.status === 401 || response.status === 402) throw new service.CompanionError('chatCredentials');
-      if (response.status === 403) throw new service.CompanionError('chatProviderDenied');
+      if (response.status === 403) {
+        // An HTML edge/gateway denial is not an API entitlement diagnosis.
+        // Do not log or forward the response body: it may contain private data.
+        const gateway = response.headers.get('content-type')?.toLowerCase().includes('text/html');
+        await response.body?.cancel().catch(() => {});
+        console.warn(`[companion] ${providerName}: HTTP 403 (${gateway ? 'gateway_html' : 'api_denied'})`);
+        throw new service.CompanionError(gateway ? 'chatGatewayDenied' : 'chatProviderDenied');
+      }
       if (response.status === 404) throw new service.CompanionError('chatModelUnavailable');
       throw new Error('provider-unavailable');
     }
@@ -88,7 +95,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
       const answer = await service.askCompanion(request, provider, controller.signal);
       send(200, { identity: request.identity, answer });
     } catch (error) {
-      const key = error instanceof service.CompanionError && ['chatInvalidAnswer', 'chatInvalidRequest', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatModelUnavailable'].includes(error.key) ? error.key : controller.signal.aborted ? 'chatTimeout' : 'chatUnavailable';
+      const key = error instanceof service.CompanionError && ['chatInvalidAnswer', 'chatInvalidRequest', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatGatewayDenied', 'chatModelUnavailable'].includes(error.key) ? error.key : controller.signal.aborted ? 'chatTimeout' : 'chatUnavailable';
       send(key === 'chatInvalidRequest' ? 400 : 502, { error: key });
     } finally { clearTimeout(timeout); res.off('close', disconnected); busy = false; }
   });

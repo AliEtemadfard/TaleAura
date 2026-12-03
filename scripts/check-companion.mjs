@@ -156,6 +156,16 @@ for (const [status, error] of [[401, 'chatCredentials'], [403, 'chatProviderDeni
     assert.equal(result.error, error); assert.ok(!JSON.stringify(result).includes('private upstream'));
   });
 }
+await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { fetch: async () => new Response('<html>private gateway detail</html>', { status: 403, headers: { 'Content-Type': 'text/html; charset=utf-8' } }) }, async base => {
+  const response = await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) });
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), { error: 'chatGatewayDenied' });
+});
+await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { fetch: async () => Response.json({ detail: 'private API authorization detail' }, { status: 403 }) }, async base => {
+  const response = await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) });
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), { error: 'chatProviderDenied' });
+});
 for (const choice of [
   { message: { content: 'not valid JSON' }, finish_reason: 'stop' },
   { message: { content: JSON.stringify(answerFor(request)) }, finish_reason: 'length' },
@@ -165,5 +175,5 @@ for (const choice of [
     assert.equal(result.error, 'chatInvalidAnswer'); assert.equal(result.answer, undefined);
   });
 }
-console.log('PASS: K/source/history/delivery guards; bounded context; local HTTP relay; NVIDIA exact-model/non-thinking JSON adapter and private-reasoning exclusion; free-only OpenRouter; missing config, wrong-provider key, credential/permission/model/quota and origin errors (synthetic provider/fetch only).');
+console.log('PASS: K/source/history/delivery guards; bounded context; local HTTP relay; NVIDIA exact-model/non-thinking JSON adapter and private-reasoning exclusion; free-only OpenRouter; missing config, wrong-provider key, credential/API-permission/HTML-gateway/model/quota and origin errors (synthetic provider/fetch only).');
 console.log('NOT TESTED: live model quality, browser UI/RTL/LTR/navigation, IndexedDB migration/persistence and cross-tab races. No paid or live provider call was made.');
