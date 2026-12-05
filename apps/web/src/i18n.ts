@@ -79,6 +79,7 @@ export const en = {
   chatInvalidAnswer: 'The model returned an answer with invalid formatting, sources or quotation. It was withheld. This is an answer-validation error, not an API-key error. You can retry.',
   chatAnswerFormat: 'The model response did not match the required answer format. You can retry; this is not an API-key error.',
   chatAnswerSources: 'The model cited a source that was not supplied for this question. The answer was withheld. Select the relevant book passage and ask again.',
+  chatAnswerOverlap: 'The answer did not have enough overlap with the available text in your reading range. Try a more specific question or select a passage.',
   chatAnswerQuote: 'The model quotation could not be matched to its cited passage. The answer was withheld. Select the relevant passage in Book text and ask again.',
   chatAnswerTruncated: 'The model response ended before it was complete. Try asking for a shorter answer.',
   chatInvalidRequest: 'The request could not be validated. Reload the book and try again.', chatQuestionLimit: 'Enter a question of at most 1,200 characters.',
@@ -88,7 +89,7 @@ export const en = {
   chatBoundaryReply: 'I can only discuss the confirmed reading boundary.', chatClarify: 'I could not confidently match that name or reference in the supplied passages. Try the spelling used in the PDF, or select the passage where it appears and ask again.',
   chatCoverage: 'Coverage: {selected} of {available} available text characters; {saved} of {eligible} confirmed pages available.',
   chatLimited: 'Limited coverage: this answer or summary covers supplied excerpts, not everything you have read.',
-  chatEvidence: 'Quoted evidence', chatProvenance: 'AI response · grounded sources', chatPrivacy: 'Sending a question shares bounded confirmed excerpts, eligible saved notes, your viewed page and recent chat with your configured local model.',
+  chatEvidence: 'Quoted evidence', chatProvenance: 'AI response · related book passages', chatPrivacy: 'Sending a question shares bounded confirmed excerpts, eligible saved notes, your viewed page and recent chat with your configured local model.',
   chatPrivacyRemote: 'Remote AI: sending a question shares bounded confirmed excerpts, eligible saved notes, your viewed page, question and recent chat with OpenRouter and its selected provider. Their data policies apply. The original PDF is not uploaded.',
   chatPrivacyNvidia: 'NVIDIA API: sending a question shares bounded confirmed excerpts, eligible saved notes, your viewed page, question and recent chat with NVIDIA. Its account quota and data policies apply. No PDF, image or video file is uploaded.',
 } as const;
@@ -179,6 +180,7 @@ const fa: Record<MessageKey, string> = {
   chatInvalidAnswer: 'قالب، منبع یا نقل‌قولِ پاسخ مدل معتبر نبود و پاسخ نمایش داده نشد. این خطای اعتبارسنجی پاسخ است، نه خطای کلید API. می‌توانید دوباره تلاش کنید.',
   chatAnswerFormat: 'پاسخ مدل با قالب موردنیاز سازگار نبود. می‌توانید دوباره تلاش کنید؛ این خطای کلید API نیست.',
   chatAnswerSources: 'مدل به منبعی ارجاع داد که برای این پرسش ارسال نشده بود و پاسخ نمایش داده نشد. بخش مربوط را از متن کتاب انتخاب کنید و دوباره بپرسید.',
+  chatAnswerOverlap: 'پاسخ با متن موجود در محدودهٔ مطالعه هم‌پوشانی کافی نداشت. پرسش را مشخص‌تر کنید یا بخش مربوط را انتخاب کنید.',
   chatAnswerQuote: 'نقل‌قول مدل در منبعِ ارجاع‌شده پیدا نشد و پاسخ نمایش داده نشد. بخش مربوط را در «متن کتاب» انتخاب کنید و دوباره بپرسید.',
   chatAnswerTruncated: 'پاسخ مدل پیش از کامل شدن قطع شد. پرسش را با درخواست پاسخ کوتاه‌تر دوباره مطرح کنید.',
   chatInvalidRequest: 'درخواست معتبر نبود. کتاب را دوباره باز کنید و تلاش کنید.', chatQuestionLimit: 'پرسشی با حداکثر ۱۲۰۰ نویسه وارد کنید.',
@@ -188,7 +190,7 @@ const fa: Record<MessageKey, string> = {
   chatBoundaryReply: 'فقط می‌توانم دربارهٔ محدودهٔ تأییدشدهٔ مطالعه صحبت کنم.', chatClarify: 'نام یا اشارهٔ شما را با اطمینان در بخش‌های ارسالی پیدا نکردم. نام را با املای داخل PDF بنویسید یا بخشی را که نام در آن آمده انتخاب کنید و دوباره بپرسید.',
   chatCoverage: 'پوشش: {selected} از {available} نویسهٔ متن موجود؛ متن {saved} از {eligible} صفحهٔ تأییدشده در دسترس است.',
   chatLimited: 'پوشش محدود است: این پاسخ یا خلاصه فقط بخش‌های ارسالی را پوشش می‌دهد، نه همهٔ آنچه خوانده‌اید.',
-  chatEvidence: 'شاهد نقل‌شده', chatProvenance: 'پاسخ هوش مصنوعی · همراه با منبع', chatPrivacy: 'با ارسال پرسش، بخش‌های محدودِ تأییدشده، یادداشت‌های مجاز، شمارهٔ صفحهٔ در حال نمایش و گفت‌وگوی اخیر به مدل محلی پیکربندی‌شده فرستاده می‌شود.',
+  chatEvidence: 'شاهد نقل‌شده', chatProvenance: 'پاسخ هوش مصنوعی · بخش‌های مرتبط کتاب', chatPrivacy: 'با ارسال پرسش، بخش‌های محدودِ تأییدشده، یادداشت‌های مجاز، شمارهٔ صفحهٔ در حال نمایش و گفت‌وگوی اخیر به مدل محلی پیکربندی‌شده فرستاده می‌شود.',
   chatPrivacyRemote: 'هوش مصنوعی اینترنتی: با ارسال پرسش، بخش‌های محدودِ تأییدشده، یادداشت‌های مجاز، شمارهٔ صفحهٔ در حال نمایش، پرسش و گفت‌وگوی اخیر به OpenRouter و ارائه‌دهندهٔ منتخب آن فرستاده می‌شود و تابع سیاست دادهٔ آن‌هاست. فایل اصلی PDF آپلود نمی‌شود.',
   chatPrivacyNvidia: 'API انویدیا: با ارسال پرسش، بخش‌های محدودِ تأییدشده، یادداشت‌های مجاز، شمارهٔ صفحهٔ در حال نمایش، پرسش و گفت‌وگوی اخیر به NVIDIA فرستاده می‌شود و تابع سهمیهٔ حساب و سیاست دادهٔ آن است. فایل PDF، تصویر یا ویدیو آپلود نمی‌شود.',
 };
@@ -204,6 +206,7 @@ export function translator(language: Language): Translate {
 export function answerValidationMessage(reason?: string): MessageKey {
   if (reason === 'format' || reason === 'schema') return 'chatAnswerFormat';
   if (reason === 'sources') return 'chatAnswerSources';
+  if (reason === 'overlap') return 'chatAnswerOverlap';
   if (reason === 'quote') return 'chatAnswerQuote';
   if (reason === 'truncated') return 'chatAnswerTruncated';
   return 'chatInvalidAnswer';

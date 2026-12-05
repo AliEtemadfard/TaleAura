@@ -162,9 +162,9 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
         await usage.finish(attemptId, { transport: 'response' });
         await debug.write(traceId, 'model.output', { attempt, output });
         return output;
-      }, controller.signal, undefined, { quoteRepairs: 2, onQuoteRejection: async (failedAttempt, retrying) => {
-        await usage.finish(attemptId, { validation: 'rejected_quote' });
-        await debug.write(traceId, 'validation.rejected', { attempt: failedAttempt, reason: 'quote', retrying });
+      }, controller.signal, undefined, { overlapRepairs: 2, onOverlapRejection: async (failedAttempt, retrying) => {
+        await usage.finish(attemptId, { validation: 'rejected_overlap' });
+        await debug.write(traceId, 'validation.rejected', { attempt: failedAttempt, reason: 'overlap', retrying });
       } });
       await usage.finish(attemptId, { validation: 'accepted' });
       await debug.write(traceId, 'validation.accepted', { identity: request.identity, answer });

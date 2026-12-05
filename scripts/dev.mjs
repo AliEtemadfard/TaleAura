@@ -4,7 +4,7 @@ import { createCompanionServer, createConfiguredCompanionServer } from './compan
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
-export async function ensureCompanion({ port = 8787, createServer = createConfiguredCompanionServer } = {}) {
+export async function ensureCompanion({ port = 8787, createServer = createConfiguredCompanionServer, createDisabledServer = () => createCompanionServer({ provider: 'nvidia' }) } = {}) {
   if (port) {
     let response;
     try { response = await fetch(`http://127.0.0.1:${port}/api/companion/status`, { signal: AbortSignal.timeout(1500) }); } catch { /* Start if no listener; bind below also detects occupied ports. */ }
@@ -20,7 +20,7 @@ export async function ensureCompanion({ port = 8787, createServer = createConfig
     console.error('Companion configuration could not be loaded. Reading remains available; check .env or run npm run companion for details.');
     // A disabled endpoint keeps the reader available, without selecting another
     // live provider, exposing the configuration error or making a model call.
-    server = await createCompanionServer({ provider: 'nvidia' });
+    server = await createDisabledServer();
   }
   await new Promise((resolve, reject) => {
     const failed = error => { server.off('listening', ready); reject(error); };

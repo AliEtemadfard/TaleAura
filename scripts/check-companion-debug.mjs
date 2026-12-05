@@ -41,7 +41,7 @@ export async function checkDebugLog({ withServer, request, answerFor, headers })
 
     for (const [content, reason] of [
       ['not valid JSON', 'format'],
-      [JSON.stringify({ kind: 'answer', sentences: [{ text: 'ادعای آزمایشی', sourceIds: ['S1'], quote: 'این جمله در منبع نیست', interpretation: false }] }), 'quote'],
+      [JSON.stringify({ kind: 'answer', sentences: [{ text: 'ادعای آزمایشی', sourceIds: ['S1'], quote: 'این جمله در منبع نیست', interpretation: false }] }), 'overlap'],
     ]) {
       const failureId = randomUUID();
       await withServer({ provider: 'nvidia', key, debug: true }, { debugDirectory: directory, fetch: async () => Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] }) }, async base => {

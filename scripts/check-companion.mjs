@@ -6,6 +6,7 @@ import { loadCompanion } from './load-companion.mjs';
 import { createCompanionServer, NVIDIA_MODEL } from './companion-server.mjs';
 import { checkDebugLog } from './check-companion-debug.mjs';
 import { checkQuoteRepairs } from './check-companion-repair.mjs';
+import { checkOverlap } from './check-companion-overlap.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
@@ -61,11 +62,12 @@ assert.throws(() => c.validateRequest({ ...rewound, history: [{ question: 'x', a
 
 assert.deepEqual(c.validateAnswer(answerFor(request), request.passages), answerFor(request));
 const invented = answerFor(request); invented.sentences[0].sourceIds = ['invented'];
-assert.throws(() => c.validateAnswer(invented, request.passages), /chatInvalidAnswer/);
+assert.deepEqual(c.validateAnswer(invented, request.passages).sentences[0].sourceIds, [request.passages[0].id]);
 const badQuote = answerFor(request); badQuote.sentences[0].quote = 'جمله‌ای که در متن وجود ندارد';
-assert.throws(() => c.validateAnswer(badQuote, request.passages), /chatInvalidAnswer/);
-assert.throws(() => c.validateAnswer(invented, request.passages), e => e.reason === 'sources');
-assert.throws(() => c.validateAnswer(badQuote, request.passages), e => e.reason === 'quote');
+assert.equal(c.validateAnswer(badQuote, request.passages).sentences[0].quote, '');
+assert.equal(c.validateAnswer(badQuote, request.passages).sentences[0].overlap, 'words');
+const unrelated = { kind: 'answer', sentences: [{ text: 'کهکشان آندرومدا سفینه فضانوردان', sourceIds: [], quote: '', interpretation: false }] };
+assert.throws(() => c.validateAnswer(unrelated, request.passages), e => e.reason === 'overlap');
 assert.throws(() => c.validateAnswer({ kind: 'answer', sentences: [null] }, request.passages), e => e.reason === 'schema');
 
 // Equivalent PDF typography is resolved through code-point source maps, not
@@ -93,11 +95,15 @@ for (const [raw, quote] of [
   ['ﻻم به باغ رفت.', 'ام به باغ رفت.'], // cannot take half of a ligature
   ['ليلا کنار پنجره نشست.', 'لیلا کنار پنجره نشست. راز آینده'], // absent suffix / outside supplied text
   ['می‌رود کنار پنجره.', 'میرود کنار پنجره.'], // ZWNJ is not discarded
-]) assert.throws(() => quoteCase(raw, quote).validate(), e => e.reason === 'quote');
+]) {
+  const test = quoteCase(raw, quote);
+  try { const result = test.validate(); assert.ok(!result.sentences[0].quote || raw.includes(result.sentences[0].quote)); }
+  catch (error) { assert.equal(error.reason, 'overlap'); }
+}
 const multiVariant = quoteCase('ليلا کنار پنجره نشست.', 'لیلا کنار پنجره نشست.');
 const otherVariant = { ...multiVariant.source, id: 'second-source', text: 'لیلا\nکنار پنجره نشست.' };
 multiVariant.answer.sentences[0].sourceIds.push(otherVariant.id);
-assert.throws(() => c.validateAnswer(multiVariant.answer, [multiVariant.source, otherVariant]), e => e.reason === 'quote');
+assert.ok(c.validateAnswer(multiVariant.answer, [multiVariant.source, otherVariant]).sentences[0].quote);
 
 // Compact model IDs resolve to original source spans; unknown aliases still fail.
 const wire = JSON.parse(c.modelMessages(request)[1].content);
@@ -108,7 +114,7 @@ assert.equal(wire.readerPosition.confirmedWholePages, 1);
 const shortAnswer = answerFor(request); shortAnswer.sentences[0].sourceIds = ['S1'];
 assert.deepEqual(await c.askCompanion(request, async () => shortAnswer, new AbortController().signal), answerFor(request));
 const unknownAlias = answerFor(request); unknownAlias.sentences[0].sourceIds = ['S999'];
-await assert.rejects(c.askCompanion(request, async () => unknownAlias, new AbortController().signal), /chatInvalidAnswer/);
+assert.deepEqual((await c.askCompanion(request, async () => unknownAlias, new AbortController().signal)).sentences[0].sourceIds, [request.passages[0].id]);
 
 // Book memory survives chat truncation/serialization, but not an ineligible epoch,
 // source mutation, different book, regenerated extraction or lowered K.
@@ -283,10 +289,10 @@ for (const choice of [
     assert.equal(result.reason, choice.finish_reason === 'length' ? 'truncated' : choice.message.content === 'not valid JSON' ? 'format' : 'schema');
   });
 }
-await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { provider: async () => badQuote }, async base => {
+await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { provider: async () => unrelated }, async base => {
   const response = await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) });
   assert.equal(response.status, 502);
-  assert.deepEqual(await response.json(), { error: 'chatInvalidAnswer', reason: 'quote' });
+  assert.deepEqual(await response.json(), { error: 'chatInvalidAnswer', reason: 'overlap' });
 });
 const spacedRequest = structuredClone(request);
 spacedRequest.passages[0].text = 'ليلا\nکنار پنجره نشست.';
@@ -312,7 +318,8 @@ await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { fetch: async (_
 const crossScript = structuredClone(snapshot);
 crossScript.book.pageCount = 20;
 crossScript.book.reading.K = { pdf_page_index: 20, offset: 0 };
-crossScript.book.reading.V.pdf_page_index = 0;
+crossScript.book.reading.V.pdf_page_index = 19;
+crossScript.book.reading.V.pdf_page_index = 19;
 crossScript.conversation = { ...crossScript.conversation, turns: [], memory: [] };
 crossScript.pages = Array.from({ length: 20 }, (_, i) => page(i, 'شخصیت دیگری در بخش خوانده‌شده نشسته بود.'));
 crossScript.pages[17] = page(17, 'خارازوف نگهبان باغ بود و هر صبح در را باز می‌کرد.');
@@ -372,7 +379,8 @@ console.log('PASS: K/source/history/delivery guards; bounded context; local HTTP
 console.log('PASS: remote-only explicit proxy; private status; local Ollama bypass; invalid proxy rejection; local CONNECT failure without credentials or direct fallback.');
 console.log('PASS: persisted per-book source-linked memory across chat truncation/JSON restore; memory/source/epoch/K gates; viewed page context; short citation IDs mapped to canonical spans; invalid format/source/quote reasons.');
 console.log('PASS: NVIDIA required JSON schema and source-ID allowlist; malformed fields still rejected; unknown Latin name yields a normal clarification; K-clipped Latin/Persian name ranking preserves raw sources.');
-console.log('PASS: mapped Persian/Arabic typography and PDF whitespace quotations restore exact original spans; astral/ligature mapping; ambiguous/partial/changed/multi-source/unread-suffix quotes rejected; safe HTTP rejection reasons.');
+console.log('PASS: mapped Persian/Arabic typography and PDF whitespace quotations restore exact original spans; astral/ligature mapping; invalid evidence never displayed as a quotation; overlap fallback and related multi-source answers accepted; unrelated responses withheld.');
 await checkDebugLog({ withServer, request, answerFor, headers });
 await checkQuoteRepairs({ c, withServer, request, answerFor, headers });
+await checkOverlap({ c, withServer, snapshot, request, answerFor, headers });
 console.log('NOT TESTED: live model quality, browser UI/RTL/LTR/navigation, IndexedDB migration/persistence and cross-tab races. No paid or live provider call was made.');

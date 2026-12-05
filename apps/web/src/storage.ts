@@ -267,7 +267,9 @@ export function setBoundary(book: Book, targetPageEnd: number, correction: boole
 export function saveChatTurn(book: Book, turn: Turn) {
   return transaction<boolean>(['books', 'extractions', 'conversations'], 'readwrite', (tx, done) => {
     readChatState(tx, book.id, book.instanceId, state => {
-      if (!state || !sameRequest(turn.request, identityOf(state))) { done(false); return; }
+      // The captured view ceiling is validated by the live reader and retained
+      // on the turn; durable K/revision/instance/epoch still guard this write.
+      if (!state || !sameRequest({ ...turn.request, contextBoundary: undefined }, identityOf(state))) { done(false); return; }
       tx.objectStore('conversations').put(rememberTurn(state.conversation, turn)); done(true);
     });
   }).then(value => { notifyCompanion(); return value; });

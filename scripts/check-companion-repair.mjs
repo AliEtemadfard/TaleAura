@@ -13,7 +13,9 @@ export async function checkQuoteRepairs({ c, withServer, request, answerFor, hea
   const second = { ...request.passages[0], id: request.passages[0].id + '-second', text: 'لیلا نقاش است.' };
   second.rawEnd = second.rawStart + Array.from(second.text).length;
   const input = { ...request, passages: [...request.passages, second] };
-  const bad = answerFor(input); bad.sentences[0].sourceIds = ['S1', 'S2'];
+  const multiSource = answerFor(input); multiSource.sentences[0].sourceIds = ['S1', 'S2'];
+  const bad = { kind: 'answer', sentences: [{ text: 'کهکشان آندرومدا سفینه فضانوردان', sourceIds: [], quote: '', interpretation: false }] };
+  assert.equal(c.validateAnswer({ ...multiSource, sentences: [{ ...multiSource.sentences[0], sourceIds: input.passages.map(p => p.id) }] }, input.passages).kind, 'answer');
   const fixed = { kind: 'answer', sentences: [
     { ...answerFor(input).sentences[0], sourceIds: ['S1'] },
     { text: second.text, sourceIds: ['S2'], quote: second.text, interpretation: false },
@@ -31,7 +33,7 @@ export async function checkQuoteRepairs({ c, withServer, request, answerFor, hea
       assert.deepEqual(response_format.json_schema.schema.properties.sentences.items.properties.sourceIds.items.enum, ['S1', 'S2']);
       assert.equal(messages.length, 2); // original system/user layout; no growing rejected-answer transcript
       assert.deepEqual(messages.map(m => m.role), ['system', 'user']);
-      if (calls > 1) assert.match(messages[0].content, /Quotation repair/);
+      if (calls > 1) assert.match(messages[0].content, /Relevance repair/);
       assert.ok(!JSON.stringify(messages).includes('راز_آینده'));
       return wire(calls === 3 ? fixed : bad, { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 });
     } }, async base => {
@@ -41,8 +43,8 @@ export async function checkQuoteRepairs({ c, withServer, request, answerFor, hea
     });
     assert.equal(calls, 3);
     let saved = await ledger();
-    assert.deepEqual(saved.calls.map(r => r.validation), ['rejected_quote', 'rejected_quote', 'accepted']);
-    assert.deepEqual(saved.calls.map(r => r.purpose), ['answer', 'quote_repair', 'quote_repair']);
+    assert.deepEqual(saved.calls.map(r => r.validation), ['rejected_overlap', 'rejected_overlap', 'accepted']);
+    assert.deepEqual(saved.calls.map(r => r.purpose), ['answer', 'overlap_repair', 'overlap_repair']);
     assert.deepEqual(saved.calls.map(r => r.attempt), [1, 2, 3]);
     assert.ok(saved.calls.every(r => r.traceId === traceId && r.cost.usd === null));
     assert.equal(saved.totals.totalTokensReported, 360); assert.equal(saved.totals.unknownCostAttempts, 3);
@@ -55,15 +57,15 @@ export async function checkQuoteRepairs({ c, withServer, request, answerFor, hea
     await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { usageDirectory: directory, fetch: async () => { calls++; return wire(bad); } }, async base => {
       const response = await ask(base);
       assert.equal(response.status, 502);
-      assert.deepEqual(await response.json(), { error: 'chatInvalidAnswer', reason: 'quote' });
+      assert.deepEqual(await response.json(), { error: 'chatInvalidAnswer', reason: 'overlap' });
     });
     assert.equal(calls, 3);
     saved = await ledger(); assert.equal(saved.calls.length, 6);
-    assert.ok(saved.calls.slice(-3).every(r => r.validation === 'rejected_quote'));
+    assert.ok(saved.calls.slice(-3).every(r => r.validation === 'rejected_overlap'));
 
     // Quotas, malformed JSON, unknown source IDs and network errors do not retry.
     for (const fixture of [() => new Response('', { status: 429 }), () => Response.json({ choices: [{ message: { content: '{broken' } }] }),
-      () => wire({ kind: 'answer', sentences: [{ ...bad.sentences[0], sourceIds: ['S999'] }] }),
+      () => wire({ kind: 'answer', sentences: [{ text: 'ناقص' }] }),
       () => { throw new Error('synthetic-network-failure'); }]) {
       calls = 0;
       await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { usageDirectory: directory, fetch: async () => { calls++; return fixture(); } }, async base => {
@@ -79,7 +81,7 @@ export async function checkQuoteRepairs({ c, withServer, request, answerFor, hea
     for (const change of ['abort', 'boundaryRevision', 'generationId', 'instanceId', 'conversationEpoch', 'deletion']) {
       const controller = new AbortController(); let current = input.identity; calls = 0;
       await assert.rejects(c.askCompanion(input, async () => { calls++; return bad; }, controller.signal, async () => current, {
-        quoteRepairs: 2, onQuoteRejection: async () => {
+        overlapRepairs: 2, onOverlapRejection: async () => {
           if (change === 'abort') controller.abort();
           else if (change === 'deletion') current = null;
           else current = { ...input.identity, [change]: change === 'boundaryRevision' ? 100 : 'changed' };
@@ -89,7 +91,7 @@ export async function checkQuoteRepairs({ c, withServer, request, answerFor, hea
     }
     // The browser's default path does not start a second HTTP retry loop.
     calls = 0;
-    await assert.rejects(c.askCompanion(input, async () => { calls++; return bad; }, new AbortController().signal), e => e.reason === 'quote');
+    await assert.rejects(c.askCompanion(input, async () => { calls++; return bad; }, new AbortController().signal), e => e.reason === 'overlap');
     assert.equal(calls, 1);
 
     // OpenRouter-reported zero stays zero; missing usage is not invented.
@@ -120,6 +122,6 @@ export async function checkQuoteRepairs({ c, withServer, request, answerFor, hea
     await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { usageDirectory: corrupt, fetch: async () => wire(fixed) }, async base => {
       assert.equal((await ask(base)).status, 200);
     });
-    console.log('PASS: two bounded quote repairs with identical K-clipped sources; split citations; final rejection; no retry on quota/format/source/network failures; abort/identity gates; per-attempt readable JSON token/cost ledger across restarts, unknown costs, provider-reported zero, safe writes and metadata-only persistence.');
+    console.log('PASS: two bounded overlap repairs with identical K-clipped sources; relaxed multi-source evidence; final rejection; no retry on quota/format/schema/network failures; abort/identity gates; per-attempt readable JSON token/cost ledger across restarts, unknown costs, provider-reported zero, safe writes and metadata-only persistence.');
   } finally { await rm(directory, { recursive: true, force: true }); }
 }

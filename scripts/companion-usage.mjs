@@ -55,7 +55,7 @@ export async function createUsageLog({ directory } = {}) {
     async start({ traceId, attempt, provider, model }) {
       const id = randomUUID();
       await mutate(() => ledger.calls.push({ id, timestamp: new Date().toISOString(), traceId, attempt,
-        purpose: attempt === 1 ? 'answer' : 'quote_repair', provider, model,
+        purpose: attempt === 1 ? 'answer' : 'overlap_repair', provider, model,
         transport: 'pending', httpStatus: null, validation: 'pending',
         usage: { inputTokens: null, outputTokens: null, totalTokens: null },
         cost: { usd: null, status: 'not_reported' },

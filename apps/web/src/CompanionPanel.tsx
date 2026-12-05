@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { askCompanion, buildRequest, comparePosition, CompanionError, identityOf, memoryAllowed, passageAllowed, sameRequest, turnAllowed, type Mode, type Passage, type Selection, type Snapshot, type Turn } from './companion';
+import { askCompanion, buildRequest, companionBoundary, comparePosition, CompanionError, identityOf, memoryAllowed, passageAllowed, prefixPassages, sameRequest, turnAllowed, type Mode, type Passage, type Selection, type Snapshot, type Turn } from './companion';
 import { clearConversation, getBook, getChatState, getCompanionSnapshot, saveChatTurn, setBoundary, subscribeCompanion, type Book } from './storage';
 import { answerValidationMessage, parsePage, translator, type Language, type MessageKey } from './i18n';
 
@@ -29,13 +29,13 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const historyRef = useRef<HTMLDivElement>(null), issueRef = useRef<HTMLParagraphElement>(null), pendingRef = useRef<HTMLParagraphElement>(null);
   const lastDebugId = useRef<string | null>(null), renderedDebug = useRef(new Map<string, string>());
-  const identity = state ? identityOf(state) : null;
+  const identity = state ? identityOf(state, pageIndex) : null;
   const currentIdentity = useRef(identity); currentIdentity.current = identity;
   const currentBook = state?.book ?? book;
   const attemptedK = boundaryAttempt.current ? { pdf_page_index: boundaryAttempt.current.target, offset: 0 } : null;
   const K = boundaryBlocked && attemptedK && comparePosition(attemptedK, currentBook.reading.K) < 0 ? attemptedK : currentBook.reading.K;
   const hasBoundary = K.pdf_page_index > 0 || K.offset > 0;
-  const selectedAllowed = !!(selection && state && selection.generationId === state.generationId && passageAllowed(selection, K));
+  const selectedAllowed = !!(selection && state && selection.generationId === state.generationId && passageAllowed(selection, companionBoundary(K, pageIndex)));
 
   function reportDebug(traceId: string, event: string, data: unknown) {
     if (debugLog !== 'enabled') return;
@@ -89,7 +89,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
       inFlight.current.abort(); inFlight.current = null;
       setPending(false); setFailed(null); setIssue('chatStale');
     }
-  }, [identityKey]);
+  }, [identityKey, pageIndex]);
 
   async function changeBoundary() {
     if (boundaryPending) return;
@@ -133,10 +133,11 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
     const expected = identity;
     try {
       const snapshot = await getCompanionSnapshot(book).catch(() => { throw new CompanionError('chatStorageError'); });
-      if (!snapshot || controller.signal.aborted || !sameRequest(expected, identityOf(snapshot))) throw new CompanionError('chatStale');
+      if (!snapshot || controller.signal.aborted || !sameRequest(expected, identityOf(snapshot, pageIndex))) throw new CompanionError('chatStale');
       // Use the actually displayed page, including before its view save commits.
       snapshot.book = { ...snapshot.book, reading: { ...snapshot.book.reading, V: { ...snapshot.book.reading.V, pdf_page_index: pageIndex } } };
       const request = buildRequest(snapshot, question, mode, selected);
+      const overlapPassages = prefixPassages(snapshot).candidates;
       const answer = await askCompanion(request, async (_messages, signal) => {
         const response = await fetch('/api/companion/ask', { method: 'POST', signal,
           headers: { 'Content-Type': 'application/json', ...(debugLog === 'enabled' ? { 'X-TaleAura-Debug-Id': traceId } : {}) }, body: JSON.stringify(request) });
@@ -147,11 +148,11 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
         return result.answer;
       }, controller.signal, async () => {
         const latest = await getChatState(book).catch(() => { throw new CompanionError('chatStorageError'); });
-        return latest ? identityOf(latest) : null;
-      });
+        return latest && currentIdentity.current ? { ...identityOf(latest), contextBoundary: currentIdentity.current.contextBoundary } : null;
+      }, { overlapPassages });
       if (controller.signal.aborted || !alive.current || !currentIdentity.current || !sameRequest(currentIdentity.current, expected)) throw new CompanionError('chatStale');
       const turn: Turn = { id: traceId, createdAt: Date.now(), request: expected, question: request.question, answer,
-        passages: request.passages, coverage: request.coverage, mode };
+        passages: overlapPassages.filter(p => answer.sentences.some(s => s.sourceIds.includes(p.id))), coverage: request.coverage, mode };
       // Recheck stored book, K revision, generation and conversation epoch atomically.
       if (!await saveChatTurn(book, turn).catch(() => { throw new CompanionError('chatStorageError'); })) throw new CompanionError('chatStale');
       reportDebug(traceId, 'ui.ready_to_display', { persisted: true, turn });
@@ -179,7 +180,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
   async function navigate(turn: Turn, passage: Passage) {
     try {
       const latest = await getChatState(book);
-      if (!latest || !turnAllowed(turn, identityOf(latest))) throw new Error('stale');
+      if (!latest || !turnAllowed(turn, identityOf(latest, pageIndex))) throw new Error('stale');
       if (alive.current) showSource(passage.pdfPageIndex);
     } catch { if (alive.current) { setIssue('chatStale'); void refresh(); } }
   }
@@ -217,7 +218,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
             <span className="eyebrow">{t('chatProvenance')}</span>
             {turn.answer.kind !== 'answer' ? <p>{answerT(turn.answer.kind === 'clarify' ? 'chatClarify' : turn.answer.kind === 'boundary' ? 'chatBoundaryReply' : 'chatUnsupported')}</p> : turn.answer.sentences.map((sentence, i) => <div key={i}>
               <p dir="auto">{sentence.interpretation && <strong>{t('chatInterpretation')} </strong>}{sentence.text}</p>
-              <details className="chat-evidence" onToggle={reportRendered}><summary>{t('chatEvidence')}</summary><blockquote dir="auto">{sentence.quote}</blockquote></details>
+              {sentence.quote && <details className="chat-evidence" onToggle={reportRendered}><summary>{t('chatEvidence')}</summary><blockquote dir="auto">{sentence.quote}</blockquote></details>}
               <div className="chat-citations">{sentence.sourceIds.map(id => {
                 const source = turn.passages.find(p => p.id === id);
                 return source ? <button className="text-button small" key={id} onClick={() => void navigate(turn, source)}>{t('textPage', { page: number(source.pdfPageIndex + 1) })}{source.printedPageLabel !== null && <> · {t('printedLabel')} <bdi>{source.printedPageLabel}</bdi></>}</button> : null;
