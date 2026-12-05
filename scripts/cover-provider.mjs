@@ -5,9 +5,35 @@ export const COVER_IMAGE_URL = 'https://ai.api.nvidia.com/v1/genai/black-forest-
 const CHAT_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
 export class CoverError extends Error { constructor(key, reason) { super(key); this.key = key; this.reason = reason; } }
 
-async function responseJson(response, maxBytes) {
+async function safeValidationDetails(response) {
+  if (!response.headers.get('content-type')?.includes('application/json')) { await response.body?.cancel().catch(() => {}); return []; }
+  const reader = response.body?.getReader();
+  if (!reader) return [];
+  const chunks = []; let size = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read(); if (done) break;
+      size += value.byteLength;
+      if (size > 16_384) return [{ field: 'other', type: 'details_too_large' }];
+      chunks.push(Buffer.from(value));
+    }
+    const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const allowed = new Set(['body', 'prompt', 'image', 'height', 'width', 'cfg_scale', 'mode', 'samples', 'seed', 'steps']);
+    if (!Array.isArray(data?.detail)) return [];
+    return data.detail.slice(0, 8).map(item => ({
+      field: Array.isArray(item?.loc) ? item.loc.slice(0, 6).map(part => typeof part === 'number' ? 'index' : allowed.has(part) ? part : 'other').join('.') : 'other',
+      type: typeof item?.type === 'string' && /^[a-z0-9_.-]{1,60}$/i.test(item.type) ? item.type : 'provider_validation',
+    }));
+  } catch { return [{ field: 'other', type: 'details_unavailable' }]; }
+  finally { await reader.cancel().catch(() => {}); }
+}
+
+async function responseJson(response, maxBytes, debug, traceId, stage) {
   if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
+    if (response.status === 422) {
+      const errors = await safeValidationDetails(response);
+      await debug?.write(traceId, 'provider.validation_error', { stage, status: 422, errors });
+    } else await response.body?.cancel().catch(() => {});
     throw new CoverError(response.status === 429 ? 'chatRateLimit' : [401, 402].includes(response.status) ? 'chatCredentials' : response.status === 403 ?
       (response.headers.get('content-type')?.includes('text/html') ? 'chatGatewayDenied' : 'chatProviderDenied') : response.status === 404 ? 'chatModelUnavailable' : 'coverUnavailable');
   }
@@ -48,7 +74,7 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
     }
     await debug?.write(traceId, 'provider.response', { stage, provider: 'nvidia', model: stage === 'image' ? COVER_IMAGE_MODEL : CHAT_MODEL, status: response.status, contentType: response.headers.get('content-type'), requestId: response.headers.get('x-request-id') });
     await usage.response(attemptId, 'nvidia', response.status, null);
-    const data = await responseJson(response, maxBytes);
+    const data = await responseJson(response, maxBytes, debug, traceId, stage);
     await usage.response(attemptId, 'nvidia', response.status, data);
     return data;
   }
@@ -96,7 +122,7 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
       }
     });
     const image = await attempt('cover_image', COVER_IMAGE_MODEL, async id => {
-      const body = { prompt: service.coverPrompt(brief), mode: 'base', seed: 0, steps: 4, width: 1024, height: 1024, samples: 1, cfg_scale: 0 };
+      const body = { prompt: service.coverPrompt(brief), mode: 'base', image: null, seed: 0, steps: 4, width: 1024, height: 1024, samples: 1, cfg_scale: 0 };
       await debug?.write(traceId, 'image.request', { provider: 'nvidia', model: COVER_IMAGE_MODEL, ...body });
       const data = await post(COVER_IMAGE_URL, config.imageKey, body, signal, id, 12_500_000, traceId, 'image');
       const decoded = decodeCoverImage(data);

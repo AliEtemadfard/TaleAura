@@ -61,8 +61,9 @@ const mockFetch = async (url, options) => {
   }
   assert.equal(String(url), COVER_IMAGE_URL);
   assert.equal(options.headers.Authorization, 'Bearer synthetic-image-key');
-  assert.equal(body.samples, 1); assert.equal(body.steps, 4); assert.equal(body.width, 1024);
+  assert.equal(body.samples, 1); assert.equal(body.steps, 4); assert.equal(body.width, 1024); assert.equal(body.image, null);
   assert.ok(body.prompt.includes(brief.concept));
+  if (mode === 'image422') return Response.json({ detail: [{ type: 'missing', loc: ['body', 'image'], msg: 'Field required', input: 'private-input-marker' }] }, { status: 422 });
   return Response.json(artifact);
 };
 const server = await createCompanionServer({ provider: 'nvidia', key: 'synthetic-chat-key', imageKey: 'synthetic-image-key' }, { fetch: mockFetch, usageDirectory: folder, debugDirectory: folder, coverDebugDirectory: folder });
@@ -81,6 +82,7 @@ try {
   mode = 'invalid'; calls = []; response = await postWithTrace(); assert.equal(response.status, 400); assert.equal(calls.length, 1);
   mode = 'malformed'; calls = []; response = await postWithTrace(); assert.equal(response.status, 400); assert.equal(calls.length, 1);
   mode = 'quota'; calls = []; response = await postWithTrace(); assert.equal(response.status, 502); assert.deepEqual(await response.json(), { error: 'chatRateLimit' }); assert.equal(calls.length, 1);
+  mode = 'image422'; calls = []; response = await postWithTrace(); assert.equal(response.status, 502); assert.deepEqual(await response.json(), { error: 'coverUnavailable' }); assert.equal(calls.length, 2);
   calls = []; response = await post({ ...request, purpose: 'ordinary_chat' }); assert.equal(response.status, 400); assert.equal(calls.length, 0);
   response = await post(request, { Origin: 'https://untrusted.example' }); assert.equal(response.status, 403); assert.equal(calls.length, 0);
   const report = (event, data) => fetch(base + '/api/companion/cover-debug', { method: 'POST', headers, body: JSON.stringify({ traceId, event, data }) });
@@ -89,7 +91,7 @@ try {
   assert.equal((await report('client.cover_rendered', { mime: 'image/png', width: 1024, height: 1024 })).status, 200);
   assert.equal((await report('client.cover_failed', { error: 'coverInvalid', prompt: 'untrusted content' })).status, 400);
   const ledger = JSON.parse(await readFile(join(folder, 'companion-usage.json'), 'utf8'));
-  assert.equal(ledger.calls.length, 5); assert.equal(ledger.totals.imagesRequested, 1); assert.equal(ledger.totals.imagesGeneratedReported, 1);
+  assert.equal(ledger.calls.length, 7); assert.equal(ledger.totals.imagesRequested, 2); assert.equal(ledger.totals.imagesGeneratedReported, 1);
   assert.equal(ledger.calls[1].purpose, 'cover_image'); assert.equal(ledger.calls[1].cost.usd, null);
   assert.ok(!JSON.stringify(ledger).includes('نرگس') && !JSON.stringify(ledger).includes('synthetic-image-key'));
   const lines = (await readFile(join(folder, 'cover-debug.jsonl'), 'utf8')).trim().split(/\r?\n/).map(line => JSON.parse(line));
@@ -104,14 +106,16 @@ try {
   assert.ok(lines.some(row => row.traceId === traceId && row.event === 'brief.rejected' && row.data.reason === 'brief_json_invalid'));
   assert.ok(lines.some(row => row.traceId === traceId && row.event === 'image.validated'));
   assert.ok(lines.some(row => row.traceId === traceId && row.event === 'job.failed' && row.data.error === 'chatRateLimit'));
+  assert.ok(lines.some(row => row.traceId === traceId && row.event === 'provider.validation_error' && row.data.errors[0].field === 'body.image' && row.data.errors[0].type === 'missing'));
   for (const event of ['client.image_decoded', 'client.cover_saved', 'client.cover_rendered']) assert.ok(lines.some(row => row.traceId === traceId && row.event === event));
   assert.ok(!JSON.stringify(lines).includes('synthetic-image-key') && !JSON.stringify(lines).includes('synthetic-chat-key'));
   assert.ok(!JSON.stringify(lines).includes('PRIVATE_REASONING') && !JSON.stringify(lines).includes(artifact.artifacts[0].base64));
+  assert.ok(!JSON.stringify(lines).includes('private-input-marker'));
   assert.ok(JSON.stringify(lines).includes('راز پایان کتاب در نامهٔ مادر'));
 } finally {
   await new Promise(resolve => server.close(resolve)); server.closeAllConnections();
   const root = resolve(tmpdir()) + sep;
   assert.ok(resolve(folder).startsWith(root)); await rm(folder, { recursive: true, force: true });
 }
-console.log('PASS: whole-book cover sampling/coverage and separate K-gated chat; permissive detailed cover dossier; fixed NVIDIA two-stage wire contract; private keys/reasoning; no image after malformed top-level brief or quota; usage with unknown costs; exact local model prompts and response text logged with secrets/reasoning/image bytes excluded; local origin guard (synthetic only).');
+console.log('PASS: whole-book cover sampling/coverage and separate K-gated chat; permissive detailed cover dossier; fixed NVIDIA two-stage wire contract; private keys/reasoning; 422 field diagnostics redact raw values; no image after malformed top-level brief or quota; usage with unknown costs; exact local model prompts and response text logged with secrets/reasoning/image bytes excluded; local origin guard (synthetic only).');
 console.log('NOT TESTED: live provider/model quality, actual image decode/render, IndexedDB migration and browser cancellation/cross-tab interactions.');
