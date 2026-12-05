@@ -12,6 +12,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
   const [state, setState] = useState<Snapshot | null>(null);
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [provider, setProvider] = useState<'nvidia' | 'openrouter' | 'ollama'>('nvidia');
+  const [debugLog, setDebugLog] = useState<'off' | 'enabled' | 'unavailable'>('off');
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState(false);
   const [issue, setIssue] = useState<MessageKey | null>(null);
@@ -26,6 +27,8 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
   const inFlight = useRef<AbortController | null>(null);
   const boundaryAttempt = useRef<{ target: number; correction: boolean } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const historyRef = useRef<HTMLDivElement>(null), issueRef = useRef<HTMLParagraphElement>(null), pendingRef = useRef<HTMLParagraphElement>(null);
+  const lastDebugId = useRef<string | null>(null), renderedDebug = useRef(new Map<string, string>());
   const identity = state ? identityOf(state) : null;
   const currentIdentity = useRef(identity); currentIdentity.current = identity;
   const currentBook = state?.book ?? book;
@@ -33,6 +36,31 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
   const K = boundaryBlocked && attemptedK && comparePosition(attemptedK, currentBook.reading.K) < 0 ? attemptedK : currentBook.reading.K;
   const hasBoundary = K.pdf_page_index > 0 || K.offset > 0;
   const selectedAllowed = !!(selection && state && selection.generationId === state.generationId && passageAllowed(selection, K));
+
+  function reportDebug(traceId: string, event: string, data: unknown) {
+    if (debugLog !== 'enabled') return;
+    // Logging is best effort and never blocks an answer, persistence or reading.
+    void fetch('/api/companion/debug', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ traceId, event, data }) }).then(response => {
+      if (response.status === 503 && alive.current) setDebugLog('unavailable');
+    }).catch(() => {});
+  }
+  function reportRendered() {
+    if (debugLog !== 'enabled') return;
+    const report = (traceId: string, kind: string, text: string) => {
+      const key = `${traceId}:${kind}`, fingerprint = `${language}:${text}`;
+      if (renderedDebug.current.get(key) === fingerprint) return;
+      renderedDebug.current.set(key, fingerprint);
+      if (renderedDebug.current.size > 150) renderedDebug.current.delete(renderedDebug.current.keys().next().value!);
+      reportDebug(traceId, 'ui.rendered', { kind, uiLanguage: language, text, observation: 'client DOM text after React commit; not a screenshot' });
+    };
+    for (const node of historyRef.current?.querySelectorAll<HTMLElement>('[data-debug-turn]') ?? []) {
+      if (node.dataset.debugTurn) report(node.dataset.debugTurn, 'answer', node.innerText);
+    }
+    if (lastDebugId.current && issueRef.current) report(lastDebugId.current, 'error', issueRef.current.innerText);
+    if (lastDebugId.current && pendingRef.current) report(lastDebugId.current, 'pending', pendingRef.current.innerText);
+  }
+  useEffect(reportRendered, [state, issue, pending, language, debugLog, boundaryBlocked, clearing]);
 
   async function refresh() {
     const sequence = ++refreshSequence.current;
@@ -46,7 +74,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
     try {
       const response = await fetch('/api/companion/status', { cache: 'no-store' });
       const data = await response.json();
-      if (alive.current) { setConfigured(response.ok && data.configured === true); setProvider(data.provider === 'ollama' ? 'ollama' : data.provider === 'openrouter' ? 'openrouter' : 'nvidia'); }
+      if (alive.current) { setConfigured(response.ok && data.configured === true); setProvider(data.provider === 'ollama' ? 'ollama' : data.provider === 'openrouter' ? 'openrouter' : 'nvidia'); setDebugLog(data.debugLog === 'enabled' ? 'enabled' : data.debugLog === 'unavailable' ? 'unavailable' : 'off'); }
     } catch { if (alive.current) setConfigured(false); }
   }
   useEffect(() => {
@@ -99,6 +127,8 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
   async function send(question: string, mode: Mode = 'question', selected?: Selection) {
     if (inFlight.current || boundaryBlocked || boundaryPending || clearing || !identity || !hasBoundary) return;
     const controller = new AbortController(); inFlight.current = controller;
+    const traceId = crypto.randomUUID(); lastDebugId.current = traceId;
+    reportDebug(traceId, 'ui.submitted', { question, mode, viewedPdfPage: pageIndex + 1, identity, selection: selected });
     setPending(true); setIssue(null); setFailed(null);
     const expected = identity;
     try {
@@ -109,8 +139,9 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
       const request = buildRequest(snapshot, question, mode, selected);
       const answer = await askCompanion(request, async (_messages, signal) => {
         const response = await fetch('/api/companion/ask', { method: 'POST', signal,
-          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) });
+          headers: { 'Content-Type': 'application/json', ...(debugLog === 'enabled' ? { 'X-TaleAura-Debug-Id': traceId } : {}) }, body: JSON.stringify(request) });
         const result = await response.json();
+        reportDebug(traceId, 'ui.response_received', { status: response.status, result });
         if (!response.ok) throw new CompanionError(errorKeys.has(result.error) ? result.error : 'chatUnavailable', result.reason);
         if (!sameRequest(result.identity, expected)) throw new CompanionError('chatStale');
         return result.answer;
@@ -119,14 +150,17 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
         return latest ? identityOf(latest) : null;
       });
       if (controller.signal.aborted || !alive.current || !currentIdentity.current || !sameRequest(currentIdentity.current, expected)) throw new CompanionError('chatStale');
-      const turn: Turn = { id: crypto.randomUUID(), createdAt: Date.now(), request: expected, question: request.question, answer,
+      const turn: Turn = { id: traceId, createdAt: Date.now(), request: expected, question: request.question, answer,
         passages: request.passages, coverage: request.coverage, mode };
       // Recheck stored book, K revision, generation and conversation epoch atomically.
       if (!await saveChatTurn(book, turn).catch(() => { throw new CompanionError('chatStorageError'); })) throw new CompanionError('chatStale');
+      reportDebug(traceId, 'ui.ready_to_display', { persisted: true, turn });
       if (alive.current && !controller.signal.aborted) { setConfigured(true); setDraft(''); await refresh(); }
     } catch (error) {
+      const debugKey = error instanceof CompanionError && error.key === 'chatInvalidAnswer' ? answerValidationMessage(error.reason) : error instanceof CompanionError && errorKeys.has(error.key as MessageKey) ? error.key as MessageKey : error instanceof DOMException && error.name === 'AbortError' ? 'chatStale' : 'chatUnavailable';
+      reportDebug(traceId, alive.current && inFlight.current === controller ? 'ui.rejected' : 'ui.discarded', { messageKey: debugKey, localizedText: t(debugKey), reason: error instanceof CompanionError ? error.reason : undefined, aborted: controller.signal.aborted });
       if (alive.current && inFlight.current === controller) {
-        const key = error instanceof CompanionError && error.key === 'chatInvalidAnswer' ? answerValidationMessage(error.reason) : error instanceof CompanionError && errorKeys.has(error.key as MessageKey) ? error.key as MessageKey : error instanceof DOMException && error.name === 'AbortError' ? 'chatStale' : 'chatUnavailable';
+        const key = debugKey;
         setIssue(key); if (key !== 'chatStale') setFailed({ question, mode, selection: selected });
         if (key === 'chatSetup') setConfigured(false);
       }
@@ -160,6 +194,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
     <p className="small muted">{t('boundaryHelp')}</p>
     <p className="small muted" role="status">{t('chatMemoryStatus', { count: number(memoryCount) })}</p>
     <p className="small muted">{t('chatSessionHelp', { page: number(pageIndex + 1) })}</p>
+    {debugLog !== 'off' && <p className="small muted" role="status">{t(debugLog === 'enabled' ? 'chatDebugEnabled' : 'chatDebugUnavailable')}</p>}
     <div className="text-panel-tools">
       <button className="quiet-button" disabled={boundaryPending || clearing || pageIndex + 1 < K.pdf_page_index || boundaryBlocked} onClick={() => setBoundaryForm('confirm')}>{t('confirmRead')}</button>
       <button className="text-button" disabled={boundaryPending || clearing || boundaryBlocked} onClick={() => { setBoundaryInput(String(K.pdf_page_index)); setBoundaryForm('correct'); }}>{t('correctBoundary')}</button>
@@ -173,16 +208,16 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
     {!hasBoundary && <p className="muted">{t('chatEmpty')}</p>}
     {configured === false && <p className="small muted">{t(provider === 'ollama' ? 'chatSetupLocal' : 'chatSetup')}</p>}
     {gated && <p className="small muted">{t('chatGated')}</p>}
-    <div className="chat-history" aria-label={t('companion')}>
+    <div className="chat-history" aria-label={t('companion')} ref={historyRef}>
       {visible.map(turn => {
         const answerT = translator(/(?:به\s*انگلیسی|in\s+English|English\s+(?:please|response|answer))/iu.test(turn.question) ? 'en' : 'fa');
-        return <article className="chat-turn" key={turn.id}>
+        return <article className="chat-turn" key={turn.id} data-debug-turn={turn.id}>
           <p className="chat-question" dir="auto">{turn.question}</p>
           <div className="chat-answer" dir="auto">
             <span className="eyebrow">{t('chatProvenance')}</span>
             {turn.answer.kind !== 'answer' ? <p>{answerT(turn.answer.kind === 'clarify' ? 'chatClarify' : turn.answer.kind === 'boundary' ? 'chatBoundaryReply' : 'chatUnsupported')}</p> : turn.answer.sentences.map((sentence, i) => <div key={i}>
               <p dir="auto">{sentence.interpretation && <strong>{t('chatInterpretation')} </strong>}{sentence.text}</p>
-              <details className="chat-evidence"><summary>{t('chatEvidence')}</summary><blockquote dir="auto">{sentence.quote}</blockquote></details>
+              <details className="chat-evidence" onToggle={reportRendered}><summary>{t('chatEvidence')}</summary><blockquote dir="auto">{sentence.quote}</blockquote></details>
               <div className="chat-citations">{sentence.sourceIds.map(id => {
                 const source = turn.passages.find(p => p.id === id);
                 return source ? <button className="text-button small" key={id} onClick={() => void navigate(turn, source)}>{t('textPage', { page: number(source.pdfPageIndex + 1) })}{source.printedPageLabel !== null && <> · {t('printedLabel')} <bdi>{source.printedPageLabel}</bdi></>}</button> : null;
@@ -205,8 +240,8 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
       <label htmlFor="chat-question">{t('chatInput')}</label><textarea ref={inputRef} id="chat-question" value={draft} dir="auto" maxLength={2400} placeholder={t('chatPlaceholder')} onChange={event => setDraft(event.target.value)} disabled={disabled} rows={3} />
       <button className="primary-button" disabled={disabled || !draft.trim()}>{t(pending ? 'chatLoading' : 'chatSend')}</button>
     </form>
-    {pending && <p className="small" role="status">{t('chatLoading')}</p>}
-    {issue && <p className="error-text" role="alert">{t(issue)}</p>}
+    {pending && <p className="small" role="status" ref={pendingRef}>{t('chatLoading')}</p>}
+    {issue && <p className="error-text" role="alert" ref={issueRef}>{t(issue)}</p>}
     {failed && <button className="quiet-button" disabled={disabled} onClick={() => { void checkConfiguration(); void send(failed.question, failed.mode, failed.selection); }}>{t('chatRetry')}</button>}
     <p className="small muted">{t(provider === 'nvidia' ? 'chatPrivacyNvidia' : provider === 'openrouter' ? 'chatPrivacyRemote' : 'chatPrivacy')}</p>
   </section>;

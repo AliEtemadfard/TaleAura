@@ -4,6 +4,11 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { loadCompanion } from './load-companion.mjs';
 import { createCompanionServer, NVIDIA_MODEL } from './companion-server.mjs';
+import { checkDebugLog } from './check-companion-debug.mjs';
+import { checkQuoteRepairs } from './check-companion-repair.mjs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
 
 const c = await loadCompanion();
 const cp = text => Array.from(text).length;
@@ -177,10 +182,12 @@ assert.ok(selectedEnd.passages.some(p => p.pdfPageIndex === 2 && p.rawStart === 
 
 // Exercise the actual HTTP service boundary, still with a labelled test double.
 async function withServer(config, dependencies, work) {
-  const server = await createCompanionServer(config, dependencies);
+  const usageDirectory = await mkdtemp(join(tmpdir(), 'taleaura-usage-check-'));
+  assert.ok(resolve(usageDirectory).startsWith(resolve(tmpdir()) + sep));
+  const server = await createCompanionServer(config, { ...dependencies, usageDirectory: dependencies.usageDirectory || usageDirectory });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const base = `http://127.0.0.1:${server.address().port}`;
-  try { await work(base); } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+  try { await work(base); } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(usageDirectory, { recursive: true, force: true }); }
 }
 const headers = { 'Content-Type': 'application/json', Origin: 'http://127.0.0.1:5173' };
 await withServer({}, {}, async base => {
@@ -366,4 +373,6 @@ console.log('PASS: remote-only explicit proxy; private status; local Ollama bypa
 console.log('PASS: persisted per-book source-linked memory across chat truncation/JSON restore; memory/source/epoch/K gates; viewed page context; short citation IDs mapped to canonical spans; invalid format/source/quote reasons.');
 console.log('PASS: NVIDIA required JSON schema and source-ID allowlist; malformed fields still rejected; unknown Latin name yields a normal clarification; K-clipped Latin/Persian name ranking preserves raw sources.');
 console.log('PASS: mapped Persian/Arabic typography and PDF whitespace quotations restore exact original spans; astral/ligature mapping; ambiguous/partial/changed/multi-source/unread-suffix quotes rejected; safe HTTP rejection reasons.');
+await checkDebugLog({ withServer, request, answerFor, headers });
+await checkQuoteRepairs({ c, withServer, request, answerFor, headers });
 console.log('NOT TESTED: live model quality, browser UI/RTL/LTR/navigation, IndexedDB migration/persistence and cross-tab races. No paid or live provider call was made.');

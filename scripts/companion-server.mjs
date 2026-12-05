@@ -1,7 +1,10 @@
 import { createServer } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ProxyAgent } from 'undici';
+import { randomUUID } from 'node:crypto';
 import { loadCompanion } from './load-companion.mjs';
+import { createDebugLog, DEBUG_ID, UI_DEBUG_EVENTS } from './companion-debug.mjs';
+import { createUsageLog } from './companion-usage.mjs';
 
 const MAX_BODY = 100_000;
 export const NVIDIA_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
@@ -14,17 +17,27 @@ async function readJson(request) {
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
-async function boundedResponse(response) {
-  const reader = response.body.getReader(); const chunks = []; let size = 0;
+async function boundedText(response, capture) {
+  const reader = response.body.getReader(); const chunks = []; let size = 0, partialCaptured = false;
   try {
     while (true) {
       const { done, value } = await reader.read(); if (done) break;
       size += value.length;
-      if (size > 64_000) throw new Error('response-too-large');
+      if (size > 64_000) {
+        chunks.push(Buffer.from(value).subarray(0, Math.max(0, 64_000 - (size - value.length))));
+        await capture?.(Buffer.concat(chunks).toString('utf8'), false);
+        partialCaptured = true;
+        throw new Error('response-too-large');
+      }
       chunks.push(Buffer.from(value));
     }
+  } catch (error) {
+    if (!partialCaptured && chunks.length) await capture?.(Buffer.concat(chunks).toString('utf8'), false);
+    throw error;
   } finally { await reader.cancel().catch(() => {}); }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  const text = Buffer.concat(chunks).toString('utf8');
+  await capture?.(text, true);
+  return text;
 }
 
 // Local, single-user relay. No remote storage, arbitrary URL proxy or live test double.
@@ -52,20 +65,38 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
       dispatcher = new ProxyAgent(proxy);
     } catch { throw new Error('Use an HTTP(S) proxy origin in TALEAURA_HTTPS_PROXY'); }
   }
+  const proxySecrets = [];
+  if (config.proxy) {
+    try { const proxy = new URL(config.proxy); proxySecrets.push(config.proxy, decodeURIComponent(proxy.username), decodeURIComponent(proxy.password)); } catch { /* Never log invalid proxy text. */ }
+  }
+  const debug = await createDebugLog({ enabled: config.debug === true, directory: dependencies.debugDirectory, secrets: [config.key, ...proxySecrets, ...(config.debugSecrets || [])] });
+  const usage = await createUsageLog({ directory: dependencies.usageDirectory });
   const origins = new Set(['http://127.0.0.1:5173', 'http://localhost:5173', 'http://127.0.0.1:4173', 'http://localhost:4173']);
   let busy = false;
-  const provider = dependencies.provider || (async (messages, signal) => {
+  const provider = dependencies.provider || (async (messages, signal, traceId, attemptId, attempt) => {
     const remote = providerName !== 'ollama';
     const url = providerName === 'nvidia' ? 'https://integrate.api.nvidia.com/v1/chat/completions' : providerName === 'openrouter' ? 'https://openrouter.ai/api/v1/chat/completions' : new URL('/api/chat', endpoint);
     const body = providerName === 'ollama' ? { model, messages, stream: false, format: 'json', options: { temperature: 0.1, num_predict: 1000, num_ctx: 16384 } }
       : { model, messages, stream: false, response_format: providerName === 'nvidia' ? service.modelResponseFormat(messages) : { type: 'json_object' }, max_tokens: 1200, temperature: 0.1,
         ...(providerName === 'nvidia' ? { chat_template_kwargs: { enable_thinking: false } }
           : { provider: { require_parameters: true, data_collection: 'deny', max_price: { prompt: 0, completion: 0 } } }) };
+    await debug.write(traceId, 'provider.request', { attempt, provider: providerName, url: String(url), method: 'POST', body });
     const response = await (dependencies.fetch || fetch)(url, {
       method: 'POST', signal, redirect: 'error', headers: { 'Content-Type': 'application/json', ...(config.key ? { Authorization: `Bearer ${config.key}` } : {}) },
       body: JSON.stringify(body), ...(dispatcher ? { dispatcher } : {}),
     });
+    await usage.response(attemptId, providerName, response.status, null);
+    const metadata = { attempt, status: response.status, contentType: response.headers.get('content-type'), server: response.headers.get('server'), requestId: response.headers.get('x-request-id') };
+    await debug.write(traceId, 'provider.response_headers', metadata);
+    const capture = debug.status() === 'enabled' ? async (text, complete) => {
+      let payload;
+      try { payload = JSON.parse(text); } catch { payload = { rawText: text }; }
+      await debug.write(traceId, 'provider.response_body', { ...metadata, complete, body: payload });
+    } : undefined;
     if (!response.ok) {
+      // Content capture is an explicit local-debug exception; never forward it.
+      if (capture) { try { await boundedText(response, capture); } catch { /* Failure is captured/classified below. */ } }
+      else await response.body?.cancel().catch(() => {});
       if (response.status === 429) throw new service.CompanionError('chatRateLimit');
       if (response.status === 401 || response.status === 402) throw new service.CompanionError('chatCredentials');
       if (response.status === 403) {
@@ -79,7 +110,8 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
       if (response.status === 404) throw new service.CompanionError('chatModelUnavailable');
       throw new Error('provider-unavailable');
     }
-    const data = await boundedResponse(response);
+    const data = JSON.parse(await boundedText(response, capture));
+    await usage.response(attemptId, providerName, response.status, data);
     if (data.error) throw new Error('provider-unavailable');
     if (remote && data.choices?.[0]?.finish_reason === 'length') throw new service.CompanionError('chatInvalidAnswer', 'truncated');
     try { return JSON.parse(remote ? data.choices?.[0]?.message?.content : data.message.content); }
@@ -91,27 +123,62 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     };
     // Host checking blocks DNS rebinding; Origin + JSON blocks cross-site POSTs.
     if (!/^((127\.0\.0\.1)|(localhost)):\d+$/.test(req.headers.host || '')) return send(403, { error: 'chatUnavailable' });
-    if (req.url === '/api/companion/status' && req.method === 'GET') return send(200, { service: 'taleaura-companion', configured, provider: providerName });
-    if (req.url !== '/api/companion/ask' || req.method !== 'POST') return send(404, { error: 'chatUnavailable' });
+    if (req.url === '/api/companion/status' && req.method === 'GET') return send(200, { service: 'taleaura-companion', configured, provider: providerName, ...(debug.requested ? { debugLog: debug.status() } : {}) });
+    if (!['/api/companion/ask', '/api/companion/debug'].includes(req.url) || req.method !== 'POST') return send(404, { error: 'chatUnavailable' });
     if (!origins.has(req.headers.origin) || req.headers['content-type'] !== 'application/json') return send(403, { error: 'chatUnavailable' });
+    if (req.url === '/api/companion/debug') {
+      if (!debug.requested) return send(404, { error: 'chatUnavailable' });
+      try {
+        const report = await readJson(req);
+        if (!report || typeof report.traceId !== 'string' || !DEBUG_ID.test(report.traceId) || !UI_DEBUG_EVENTS.has(report.event)) return send(400, { error: 'chatInvalidRequest' });
+        await debug.write(report.traceId, report.event, report.data);
+        return send(debug.status() === 'enabled' ? 200 : 503, { saved: debug.status() === 'enabled' });
+      } catch { return send(400, { error: 'chatInvalidRequest' }); }
+    }
     if (!configured) return send(503, { error: 'chatSetup' });
     if (busy) return send(429, { error: 'chatBusy' });
     busy = true;
+    const clientId = req.headers['x-taleaura-debug-id'];
+    const traceId = typeof clientId === 'string' && DEBUG_ID.test(clientId) ? clientId : randomUUID();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 90_000);
     const disconnected = () => { if (!res.writableEnded) controller.abort(); };
     res.on('close', disconnected);
+    let attempt = 0, attemptId;
     try {
-      const request = service.validateRequest(await readJson(req));
-      const answer = await service.askCompanion(request, provider, controller.signal);
+      const input = await readJson(req);
+      await debug.write(traceId, 'relay.request', { provider: providerName, input });
+      const request = service.validateRequest(input);
+      const answer = await service.askCompanion(request, async (messages, signal) => {
+        // All attempts share the request deadline and AbortSignal. Never dispatch
+        // another call after cancellation, even if a local write was slow.
+        if (signal.aborted) throw new service.CompanionError('chatStale');
+        attemptId = await usage.start({ traceId, attempt: ++attempt, provider: providerName, model });
+        await debug.write(traceId, 'model.messages', { attempt, messages });
+        if (signal.aborted) { await usage.finish(attemptId, { transport: 'cancelled_before_dispatch', validation: 'not_validated' }); throw new service.CompanionError('chatStale'); }
+        let output;
+        try { output = await provider(messages, signal, traceId, attemptId, attempt); }
+        catch (error) { await usage.finish(attemptId, { transport: signal.aborted ? 'aborted' : 'failed', validation: 'not_validated' }); throw error; }
+        await usage.finish(attemptId, { transport: 'response' });
+        await debug.write(traceId, 'model.output', { attempt, output });
+        return output;
+      }, controller.signal, undefined, { quoteRepairs: 2, onQuoteRejection: async (failedAttempt, retrying) => {
+        await usage.finish(attemptId, { validation: 'rejected_quote' });
+        await debug.write(traceId, 'validation.rejected', { attempt: failedAttempt, reason: 'quote', retrying });
+      } });
+      await usage.finish(attemptId, { validation: 'accepted' });
+      await debug.write(traceId, 'validation.accepted', { identity: request.identity, answer });
+      await debug.write(traceId, 'relay.response', { status: 200, identity: request.identity, answer });
       send(200, { identity: request.identity, answer });
     } catch (error) {
+      if (attemptId) await usage.finish(attemptId, { validation: error instanceof service.CompanionError && error.key === 'chatInvalidAnswer' ? `rejected_${error.reason || 'schema'}` : 'not_validated' });
       if (error instanceof service.CompanionError && error.key === 'chatInvalidAnswer') console.warn(`[companion] ${providerName}: answer rejected (${error.reason || 'schema'})`);
       const key = error instanceof service.CompanionError && ['chatInvalidAnswer', 'chatInvalidRequest', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatGatewayDenied', 'chatModelUnavailable'].includes(error.key) ? error.key : controller.signal.aborted ? 'chatTimeout' : 'chatUnavailable';
+      await debug.write(traceId, 'relay.rejected', { error: key, reason: error instanceof service.CompanionError ? error.reason : undefined, exceptionType: error?.name, networkCode: error?.cause?.code, aborted: controller.signal.aborted, deliveryPossible: !res.destroyed });
       send(key === 'chatInvalidRequest' ? 400 : 502, { error: key, ...(key === 'chatInvalidAnswer' ? { reason: error.reason || 'schema' } : {}) });
     } finally { clearTimeout(timeout); res.off('close', disconnected); busy = false; }
   });
-  server.once('close', () => { void dispatcher?.destroy().catch(() => {}); });
+  server.once('close', () => { void dispatcher?.destroy().catch(() => {}); void debug.flush(); void usage.flush(); });
   return server;
 }
 
@@ -119,12 +186,13 @@ export async function createConfiguredCompanionServer() {
   try { process.loadEnvFile(fileURLToPath(new URL('../.env', import.meta.url))); } catch (error) { if (error.code !== 'ENOENT') throw new Error('Unable to read local environment configuration'); }
   // Explicit selection wins; preserve older provider-specific configurations.
   const provider = process.env.TALEAURA_AI_PROVIDER || (process.env.TALEAURA_NVIDIA_API_KEY || process.env.NVIDIA_API_KEY ? 'nvidia' : process.env.TALEAURA_OLLAMA_MODEL ? 'ollama' : process.env.TALEAURA_OPENROUTER_API_KEY ? 'openrouter' : 'nvidia');
-  return createCompanionServer({ provider, url: process.env.TALEAURA_OLLAMA_URL, proxy: process.env.TALEAURA_HTTPS_PROXY,
+  return createCompanionServer({ provider, url: process.env.TALEAURA_OLLAMA_URL, proxy: process.env.TALEAURA_HTTPS_PROXY, debug: process.env.TALEAURA_DEBUG_LOG === '1',
+    debugSecrets: [process.env.TALEAURA_NVIDIA_API_KEY, process.env.NVIDIA_API_KEY, process.env.TALEAURA_OPENROUTER_API_KEY, process.env.TALEAURA_OLLAMA_API_KEY],
     model: provider === 'nvidia' ? process.env.TALEAURA_NVIDIA_MODEL : provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_MODEL : process.env.TALEAURA_OLLAMA_MODEL,
     key: provider === 'nvidia' ? process.env.TALEAURA_NVIDIA_API_KEY || process.env.NVIDIA_API_KEY : provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_API_KEY : process.env.TALEAURA_OLLAMA_API_KEY });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const server = await createConfiguredCompanionServer();
-  server.listen(8787, '127.0.0.1', () => console.log('TaleAura local companion relay: 127.0.0.1:8787 (no document/request logging)'));
+  server.listen(8787, '127.0.0.1', () => console.log('TaleAura local companion relay: 127.0.0.1:8787'));
 }
