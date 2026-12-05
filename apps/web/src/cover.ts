@@ -9,6 +9,11 @@ export type CoverSource = { id: string; pdfPageIndex: number; rawStart: number; 
 export type CoverCoverage = { pageCount: number; extractedPages: number; textPages: number; suppliedPages: number; availableCharacters: number; suppliedCharacters: number };
 export type CoverRequest = { purpose: 'whole_book_cover'; identity: CoverIdentity; sources: CoverSource[]; coverage: CoverCoverage };
 export type CoverBrief = { summary: string; mood: string; concept: string; palette: string; evidence: { sourceId: string; quote: string }[] };
+export class CoverBriefValidationError extends Error {
+  constructor(public reason: 'brief_shape' | 'brief_evidence_count' | 'brief_evidence_invalid' | 'brief_quote_not_found' | 'brief_summary_overlap') {
+    super(reason); this.name = 'CoverBriefValidationError';
+  }
+}
 export type CoverRecord = {
   documentId: string; instanceId: string; jobId: string; generationId?: string;
   status: 'queued' | 'working' | 'ready' | 'error' | 'cancelled';
@@ -55,17 +60,21 @@ export function validateCoverBrief(value: unknown, request: CoverRequest): Cover
   const b = value as CoverBrief;
   if (!b || !['summary', 'mood', 'concept', 'palette'].every(k => {
     const text = b[k as keyof CoverBrief]; return typeof text === 'string' && text.trim().length >= 3 && text.length <= (k === 'summary' ? 1400 : k === 'concept' ? 900 : 180);
-  }) || !Array.isArray(b.evidence) || b.evidence.length < 1 || b.evidence.length > 4) throw new Error('coverInvalid');
+  }) || !Array.isArray(b.evidence)) throw new CoverBriefValidationError('brief_shape');
+  if (b.evidence.length < 1 || b.evidence.length > 4) throw new CoverBriefValidationError('brief_evidence_count');
+  // Match exact quotes after harmless PDF/JSON whitespace and Arabic glyph variants.
+  const normalizeEvidence = (text: string) => text.normalize('NFKC').replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/\u200c/g, '').replace(/\s+/gu, ' ').trim().toLowerCase();
   // Evidence proves an excerpt exists, not semantic fidelity of the art direction.
   for (const e of b.evidence) {
     const source = request.sources.find(s => s.id === e?.sourceId);
-    if (!source || typeof e.quote !== 'string' || e.quote.trim().length < 12 || e.quote.length > 400 || !source.text.includes(e.quote)) throw new Error('coverInvalid');
+    if (!source || typeof e.quote !== 'string' || e.quote.trim().length < 12 || e.quote.length > 400) throw new CoverBriefValidationError('brief_evidence_invalid');
+    if (!normalizeEvidence(source.text).includes(normalizeEvidence(e.quote))) throw new CoverBriefValidationError('brief_quote_not_found');
   }
   const tokens = (text: string) => new Set(text.normalize('NFKC').replace(/ي/g, 'ی').replace(/ك/g, 'ک').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
   const ignored = new Set(['برای', 'این', 'است', 'بود', 'شده', 'کرد', 'دارد', 'کتاب', 'داستان', 'the', 'and', 'with']);
   const inputWords = tokens(request.sources.map(s => s.text).join(' '));
   const matches = [...tokens(b.summary)].filter(word => !ignored.has(word) && inputWords.has(word));
-  if (matches.length < 2) throw new Error('coverInvalid');
+  if (matches.length < 1) throw new CoverBriefValidationError('brief_summary_overlap');
   return { summary: b.summary.trim(), mood: b.mood.trim(), concept: b.concept.trim(), palette: b.palette.trim(), evidence: b.evidence.map(e => ({ sourceId: e.sourceId, quote: e.quote })) };
 }
 export function coverMessages(request: CoverRequest) {

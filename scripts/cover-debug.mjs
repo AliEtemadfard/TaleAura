@@ -14,8 +14,9 @@ const clean = value => {
   return result;
 };
 
-// Explicit user request: this ignored local journal includes the generated
-// synopsis and exact FLUX prompt, never source excerpts, image bytes, or secrets.
+// Explicit user request: this ignored local journal includes full cover inputs,
+// generated text, precise validation categories and the exact FLUX prompt.
+// It never stores credentials, reasoning fields, proxy secrets or image bytes.
 export async function createCoverDebugLog({ directory } = {}) {
   const folder = directory || fileURLToPath(new URL('../.local', import.meta.url));
   const path = resolve(folder, 'cover-debug.jsonl');

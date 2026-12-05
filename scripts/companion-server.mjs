@@ -204,7 +204,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
         const key = controller.signal.aborted ? 'chatTimeout' : error instanceof CoverError ? error.key : 'coverUnavailable';
         const coverId = req.headers['x-taleaura-cover-trace'];
         const coverTrace = typeof coverId === 'string' && DEBUG_ID.test(coverId) ? coverId : traceId;
-        await coverDebug.write(coverTrace, 'job.failed', { error: key });
+        await coverDebug.write(coverTrace, 'job.failed', { error: key, reason: error instanceof CoverError ? error.reason : undefined });
         send(key === 'coverInvalid' ? 400 : 502, { error: key }); return;
       }
       if (attemptId) await usage.finish(attemptId, { validation: error instanceof service.CompanionError && error.key === 'chatInvalidAnswer' ? `rejected_${error.reason || 'schema'}` : 'not_validated' });

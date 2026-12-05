@@ -27,8 +27,9 @@ assert.equal(c.coverMatches({ ...identity, instanceId: 'deleted-instance' }, ide
 assert.equal(c.coverMatches({ ...identity, generationId: 'regenerated' }, identity), false);
 const brief = { summary: 'نرگس در ایستگاه قدیمی پاکت آبی را باز می‌کند.', mood: 'Quiet mystery and anticipation', concept: 'A single blue envelope below an unlit station clock', palette: 'Muted blue, warm ivory, charcoal', evidence: [{ sourceId: 'C1', quote: 'نرگس در ایستگاه قدیمی پاکت آبی را باز کرد.' }] };
 assert.deepEqual(c.validateCoverBrief(brief, request), brief);
-assert.throws(() => c.validateCoverBrief({ ...brief, summary: 'ورزش فوتبال و مسابقات جهانی موضوع اصلی است.' }, request), /coverInvalid/);
-assert.throws(() => c.validateCoverBrief({ ...brief, evidence: [{ sourceId: 'C1', quote: 'جمله‌ای که در متن وجود ندارد.' }] }, request), /coverInvalid/);
+assert.throws(() => c.validateCoverBrief({ ...brief, summary: 'ورزش فوتبال و مسابقات جهانی موضوع اصلی است.' }, request), error => error.reason === 'brief_summary_overlap');
+assert.throws(() => c.validateCoverBrief({ ...brief, evidence: [{ sourceId: 'C1', quote: 'جمله‌ای که در متن وجود ندارد.' }] }, request), error => error.reason === 'brief_quote_not_found');
+assert.equal(c.validateCoverBrief({ ...brief, evidence: [{ sourceId: 'C1', quote: 'نرگس\u200c در ایستگاه قدیمی پاکت آبی را باز کرد.' }] }, request).summary, brief.summary);
 const prompt = c.coverPrompt(brief);
 assert.ok(prompt.includes(brief.summary) && prompt.includes(brief.mood) && prompt.includes('One strong symbolic subject') && prompt.includes('No text'));
 
@@ -55,7 +56,8 @@ const mockFetch = async (url, options) => {
     assert.equal(body.model, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
     assert.equal(body.response_format.json_schema.schema.properties.evidence.items.properties.sourceId.enum[0], 'C1');
     if (mode === 'quota') return Response.json({ error: 'private upstream detail' }, { status: 429 });
-    return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(mode === 'invalid' ? { ...brief, evidence: [] } : brief), reasoning: 'PRIVATE_REASONING' } }], usage: { prompt_tokens: 90, completion_tokens: 60, total_tokens: 150 } });
+    const content = mode === 'malformed' ? '{' : JSON.stringify(mode === 'invalid' ? { ...brief, evidence: [] } : brief);
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content, reasoning: 'PRIVATE_REASONING' } }], usage: { prompt_tokens: 90, completion_tokens: 60, total_tokens: 150 } });
   }
   assert.equal(String(url), COVER_IMAGE_URL);
   assert.equal(options.headers.Authorization, 'Bearer synthetic-image-key');
@@ -77,6 +79,7 @@ try {
   assert.ok(!JSON.stringify(result).includes('PRIVATE_REASONING') && !JSON.stringify(result).includes('synthetic-image-key'));
   assert.equal(calls.length, 2);
   mode = 'invalid'; calls = []; response = await postWithTrace(); assert.equal(response.status, 400); assert.equal(calls.length, 1);
+  mode = 'malformed'; calls = []; response = await postWithTrace(); assert.equal(response.status, 400); assert.equal(calls.length, 1);
   mode = 'quota'; calls = []; response = await postWithTrace(); assert.equal(response.status, 502); assert.deepEqual(await response.json(), { error: 'chatRateLimit' }); assert.equal(calls.length, 1);
   calls = []; response = await post({ ...request, purpose: 'ordinary_chat' }); assert.equal(response.status, 400); assert.equal(calls.length, 0);
   response = await post(request, { Origin: 'https://untrusted.example' }); assert.equal(response.status, 403); assert.equal(calls.length, 0);
@@ -86,7 +89,7 @@ try {
   assert.equal((await report('client.cover_rendered', { mime: 'image/png', width: 1024, height: 1024 })).status, 200);
   assert.equal((await report('client.cover_failed', { error: 'coverInvalid', prompt: 'untrusted content' })).status, 400);
   const ledger = JSON.parse(await readFile(join(folder, 'companion-usage.json'), 'utf8'));
-  assert.equal(ledger.calls.length, 4); assert.equal(ledger.totals.imagesRequested, 1); assert.equal(ledger.totals.imagesGeneratedReported, 1);
+  assert.equal(ledger.calls.length, 5); assert.equal(ledger.totals.imagesRequested, 1); assert.equal(ledger.totals.imagesGeneratedReported, 1);
   assert.equal(ledger.calls[1].purpose, 'cover_image'); assert.equal(ledger.calls[1].cost.usd, null);
   assert.ok(!JSON.stringify(ledger).includes('نرگس') && !JSON.stringify(ledger).includes('synthetic-image-key'));
   const lines = (await readFile(join(folder, 'cover-debug.jsonl'), 'utf8')).trim().split(/\r?\n/).map(line => JSON.parse(line));
@@ -94,16 +97,21 @@ try {
   assert.ok(imageRequest?.data.prompt.includes(brief.concept));
   assert.equal(imageRequest.data.model, 'black-forest-labs/flux.1-schnell');
   assert.ok(lines.some(row => row.traceId === traceId && row.event === 'brief.validated' && row.data.summary === brief.summary));
+  const briefRequest = lines.find(row => row.traceId === traceId && row.event === 'brief.request');
+  assert.ok(briefRequest.data.messages[1].content.includes(request.sources[0].text));
+  assert.ok(lines.some(row => row.traceId === traceId && row.event === 'brief.response_text' && row.data.content.includes(brief.summary)));
+  assert.ok(lines.some(row => row.traceId === traceId && row.event === 'brief.rejected' && row.data.reason === 'brief_evidence_count'));
+  assert.ok(lines.some(row => row.traceId === traceId && row.event === 'brief.rejected' && row.data.reason === 'brief_json_invalid'));
   assert.ok(lines.some(row => row.traceId === traceId && row.event === 'image.validated'));
   assert.ok(lines.some(row => row.traceId === traceId && row.event === 'job.failed' && row.data.error === 'chatRateLimit'));
   for (const event of ['client.image_decoded', 'client.cover_saved', 'client.cover_rendered']) assert.ok(lines.some(row => row.traceId === traceId && row.event === event));
   assert.ok(!JSON.stringify(lines).includes('synthetic-image-key') && !JSON.stringify(lines).includes('synthetic-chat-key'));
   assert.ok(!JSON.stringify(lines).includes('PRIVATE_REASONING') && !JSON.stringify(lines).includes(artifact.artifacts[0].base64));
-  assert.ok(!JSON.stringify(lines).includes('راز پایان کتاب در نامهٔ مادر'));
+  assert.ok(JSON.stringify(lines).includes('راز پایان کتاب در نامهٔ مادر'));
 } finally {
   await new Promise(resolve => server.close(resolve)); server.closeAllConnections();
   const root = resolve(tmpdir()) + sep;
   assert.ok(resolve(folder).startsWith(root)); await rm(folder, { recursive: true, force: true });
 }
-console.log('PASS: whole-book cover sampling/coverage and separate K-gated chat; source evidence/brief/identity checks; fixed NVIDIA two-stage wire contract; private keys/reasoning; no image after invalid brief or quota; usage with unknown costs; local prompt/process log with secrets/source text/image bytes excluded; local origin guard (synthetic only).');
+console.log('PASS: whole-book cover sampling/coverage and separate K-gated chat; source evidence/brief/identity checks; fixed NVIDIA two-stage wire contract; private keys/reasoning; no image after invalid brief or quota; usage with unknown costs; exact local model prompts and response text logged with secrets/reasoning/image bytes excluded; local origin guard (synthetic only).');
 console.log('NOT TESTED: live provider/model quality, actual image decode/render, IndexedDB migration and browser cancellation/cross-tab interactions.');

@@ -3,7 +3,7 @@ import { loadCover } from './load-companion.mjs';
 export const COVER_IMAGE_MODEL = 'black-forest-labs/flux.1-schnell';
 export const COVER_IMAGE_URL = 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell';
 const CHAT_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
-export class CoverError extends Error { constructor(key) { super(key); this.key = key; } }
+export class CoverError extends Error { constructor(key, reason) { super(key); this.key = key; this.reason = reason; } }
 
 async function responseJson(response, maxBytes) {
   if (!response.ok) {
@@ -39,8 +39,13 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
   const fetcher = dependencies.fetch || fetch;
   async function post(url, key, body, signal, attemptId, maxBytes, traceId, stage) {
     if (signal.aborted) throw new CoverError('coverStopped');
-    const response = await fetcher(url, { method: 'POST', redirect: 'error', signal,
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${key}`, ...(traceId ? { 'X-Taleaura-Cover-Trace': traceId } : {}) }, body: JSON.stringify(body), ...(dispatcher ? { dispatcher } : {}) });
+    let response;
+    try { response = await fetcher(url, { method: 'POST', redirect: 'error', signal,
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${key}`, ...(traceId ? { 'X-Taleaura-Cover-Trace': traceId } : {}) }, body: JSON.stringify(body), ...(dispatcher ? { dispatcher } : {}) }); }
+    catch {
+      await debug?.write(traceId, 'provider.failed', { stage, category: signal.aborted ? 'aborted' : 'network' });
+      throw new CoverError(signal.aborted ? 'coverStopped' : 'coverUnavailable');
+    }
     await debug?.write(traceId, 'provider.response', { stage, provider: 'nvidia', model: stage === 'image' ? COVER_IMAGE_MODEL : CHAT_MODEL, status: response.status, contentType: response.headers.get('content-type'), requestId: response.headers.get('x-request-id') });
     await usage.response(attemptId, 'nvidia', response.status, null);
     const data = await responseJson(response, maxBytes);
@@ -60,7 +65,7 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
         await usage.finish(id, { validation: 'accepted', ...(purpose === 'cover_image' ? { imagesGenerated: 1 } : {}) });
         return result;
       } catch (error) {
-        await usage.finish(id, { transport: signal.aborted ? 'aborted' : 'failed', validation: error?.key === 'coverInvalid' ? 'rejected_cover' : 'not_validated' }); throw error;
+        await usage.finish(id, { transport: signal.aborted ? 'aborted' : 'failed', validation: error?.reason || (error?.key === 'coverInvalid' ? 'rejected_cover' : 'not_validated') }); throw error;
       }
     };
     const brief = await attempt('cover_brief', CHAT_MODEL, async id => {
@@ -69,15 +74,26 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
         response_format: { type: 'json_schema', json_schema: { name: 'cover_brief', strict: true, schema: { type: 'object', additionalProperties: false,
           required: ['summary', 'mood', 'concept', 'palette', 'evidence'], properties: { summary: shape, mood: shape, concept: shape, palette: shape,
             evidence: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'object', additionalProperties: false, required: ['sourceId', 'quote'], properties: { sourceId: { type: 'string', enum: request.sources.map(s => s.id) }, quote: shape } } } } } } } };
-      await debug?.write(traceId, 'brief.request', { provider: 'nvidia', model: CHAT_MODEL, sourceCount: request.sources.length, coverage: request.coverage });
+      await debug?.write(traceId, 'brief.request', { provider: 'nvidia', model: CHAT_MODEL, messages: body.messages, sourceCount: request.sources.length, coverage: request.coverage,
+        parameters: { stream: body.stream, maxOutputTokens: body.max_tokens, temperature: body.temperature, chatTemplate: body.chat_template_kwargs, responseFormat: body.response_format } });
       const data = await post('https://integrate.api.nvidia.com/v1/chat/completions', config.key, body, signal, id, 64_000, traceId, 'brief');
-      if (data.choices?.[0]?.finish_reason === 'length') throw new CoverError('coverInvalid');
+      const finishReason = data.choices?.[0]?.finish_reason;
+      const content = data.choices?.[0]?.message?.content;
+      await debug?.write(traceId, 'brief.response_text', { finishReason: finishReason || null, content: typeof content === 'string' ? content.slice(0, 12_000) : null, contentType: typeof content });
+      if (finishReason === 'length') { await debug?.write(traceId, 'brief.rejected', { reason: 'brief_truncated' }); throw new CoverError('coverInvalid', 'brief_truncated'); }
       try {
-        const validated = service.validateCoverBrief(JSON.parse(data.choices?.[0]?.message?.content), request);
+        let parsed;
+        try { parsed = JSON.parse(content); }
+        catch { throw new CoverError('coverInvalid', typeof content === 'string' ? 'brief_json_invalid' : 'brief_content_missing'); }
+        const validated = service.validateCoverBrief(parsed, request);
         await debug?.write(traceId, 'brief.validated', { summary: validated.summary, mood: validated.mood, concept: validated.concept, palette: validated.palette, evidenceSourceIds: validated.evidence.map(e => e.sourceId) });
         return validated;
       }
-      catch { throw new CoverError('coverInvalid'); }
+      catch (error) {
+        const reason = error?.reason || (error?.name === 'CoverBriefValidationError' ? error.message : 'brief_shape');
+        await debug?.write(traceId, 'brief.rejected', { reason });
+        throw error instanceof CoverError ? error : new CoverError('coverInvalid', reason);
+      }
     });
     const image = await attempt('cover_image', COVER_IMAGE_MODEL, async id => {
       const body = { prompt: service.coverPrompt(brief), mode: 'base', seed: 0, steps: 4, width: 1024, height: 1024, samples: 1, cfg_scale: 0 };
