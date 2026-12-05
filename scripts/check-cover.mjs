@@ -61,9 +61,9 @@ const mockFetch = async (url, options) => {
   }
   assert.equal(String(url), COVER_IMAGE_URL);
   assert.equal(options.headers.Authorization, 'Bearer synthetic-image-key');
-  assert.equal(body.samples, 1); assert.equal(body.steps, 4); assert.equal(body.width, 1024); assert.equal(body.image, null);
+  assert.equal(body.samples, 1); assert.equal(body.steps, 4); assert.equal(body.width, 1024); assert.equal(body.image, null); assert.equal('seed' in body, false);
   assert.ok(body.prompt.includes(brief.concept));
-  if (mode === 'image422') return Response.json({ detail: [{ type: 'missing', loc: ['body', 'image'], msg: 'Field required', input: 'private-input-marker' }] }, { status: 422 });
+  if (mode === 'image422') return Response.json({ detail: [{ type: 'extra_forbidden', loc: ['body', 'seed'], msg: 'Extra inputs are not permitted', input: 'private-input-marker' }] }, { status: 422 });
   return Response.json(artifact);
 };
 const server = await createCompanionServer({ provider: 'nvidia', key: 'synthetic-chat-key', imageKey: 'synthetic-image-key' }, { fetch: mockFetch, usageDirectory: folder, debugDirectory: folder, coverDebugDirectory: folder });
@@ -106,7 +106,7 @@ try {
   assert.ok(lines.some(row => row.traceId === traceId && row.event === 'brief.rejected' && row.data.reason === 'brief_json_invalid'));
   assert.ok(lines.some(row => row.traceId === traceId && row.event === 'image.validated'));
   assert.ok(lines.some(row => row.traceId === traceId && row.event === 'job.failed' && row.data.error === 'chatRateLimit'));
-  assert.ok(lines.some(row => row.traceId === traceId && row.event === 'provider.validation_error' && row.data.errors[0].field === 'body.image' && row.data.errors[0].type === 'missing'));
+  assert.ok(lines.some(row => row.traceId === traceId && row.event === 'provider.validation_error' && row.data.errors[0].field === 'body.seed' && row.data.errors[0].type === 'extra_forbidden'));
   for (const event of ['client.image_decoded', 'client.cover_saved', 'client.cover_rendered']) assert.ok(lines.some(row => row.traceId === traceId && row.event === event));
   assert.ok(!JSON.stringify(lines).includes('synthetic-image-key') && !JSON.stringify(lines).includes('synthetic-chat-key'));
   assert.ok(!JSON.stringify(lines).includes('PRIVATE_REASONING') && !JSON.stringify(lines).includes(artifact.artifacts[0].base64));

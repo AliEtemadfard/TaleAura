@@ -122,7 +122,7 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
       }
     });
     const image = await attempt('cover_image', COVER_IMAGE_MODEL, async id => {
-      const body = { prompt: service.coverPrompt(brief), mode: 'base', image: null, seed: 0, steps: 4, width: 1024, height: 1024, samples: 1, cfg_scale: 0 };
+      const body = { prompt: service.coverPrompt(brief), mode: 'base', image: null, steps: 4, width: 1024, height: 1024, samples: 1, cfg_scale: 0 };
       await debug?.write(traceId, 'image.request', { provider: 'nvidia', model: COVER_IMAGE_MODEL, ...body });
       const data = await post(COVER_IMAGE_URL, config.imageKey, body, signal, id, 12_500_000, traceId, 'image');
       const decoded = decodeCoverImage(data);
