@@ -70,23 +70,23 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
     };
     const brief = await attempt('cover_brief', CHAT_MODEL, async id => {
       const shape = { type: 'string' };
-      const body = { model: CHAT_MODEL, messages: service.coverMessages(request), stream: false, max_tokens: 1200, temperature: 0.2, chat_template_kwargs: { enable_thinking: false },
+      const fields = ['detailedSynopsis', 'settingPeriod', 'setting', 'characters', 'atmosphere', 'visualMotifs', 'concept', 'palette'];
+      const body = { model: CHAT_MODEL, messages: service.coverMessages(request), stream: false, max_tokens: 3000, temperature: 0.35, chat_template_kwargs: { enable_thinking: false },
         response_format: { type: 'json_schema', json_schema: { name: 'cover_brief', strict: true, schema: { type: 'object', additionalProperties: false,
-          required: ['summary', 'mood', 'concept', 'palette', 'evidence'], properties: { summary: shape, mood: shape, concept: shape, palette: shape,
-            evidence: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'object', additionalProperties: false, required: ['sourceId', 'quote'], properties: { sourceId: { type: 'string', enum: request.sources.map(s => s.id) }, quote: shape } } } } } } } };
+          required: fields, properties: Object.fromEntries(fields.map(field => [field, shape])) } } } };
       await debug?.write(traceId, 'brief.request', { provider: 'nvidia', model: CHAT_MODEL, messages: body.messages, sourceCount: request.sources.length, coverage: request.coverage,
         parameters: { stream: body.stream, maxOutputTokens: body.max_tokens, temperature: body.temperature, chatTemplate: body.chat_template_kwargs, responseFormat: body.response_format } });
       const data = await post('https://integrate.api.nvidia.com/v1/chat/completions', config.key, body, signal, id, 64_000, traceId, 'brief');
       const finishReason = data.choices?.[0]?.finish_reason;
       const content = data.choices?.[0]?.message?.content;
-      await debug?.write(traceId, 'brief.response_text', { finishReason: finishReason || null, content: typeof content === 'string' ? content.slice(0, 12_000) : null, contentType: typeof content });
+      await debug?.write(traceId, 'brief.response_text', { finishReason: finishReason || null, content: typeof content === 'string' ? content : null, contentType: typeof content });
       if (finishReason === 'length') { await debug?.write(traceId, 'brief.rejected', { reason: 'brief_truncated' }); throw new CoverError('coverInvalid', 'brief_truncated'); }
       try {
         let parsed;
         try { parsed = JSON.parse(content); }
         catch { throw new CoverError('coverInvalid', typeof content === 'string' ? 'brief_json_invalid' : 'brief_content_missing'); }
         const validated = service.validateCoverBrief(parsed, request);
-        await debug?.write(traceId, 'brief.validated', { summary: validated.summary, mood: validated.mood, concept: validated.concept, palette: validated.palette, evidenceSourceIds: validated.evidence.map(e => e.sourceId) });
+        await debug?.write(traceId, 'brief.validated', validated);
         return validated;
       }
       catch (error) {

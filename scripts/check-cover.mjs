@@ -25,13 +25,12 @@ assert.throws(() => c.buildCoverRequest(identity, [makePage(0, '')], 1), /coverN
 assert.equal(c.coverMatches({ ...identity, jobId: 'old' }, identity), false);
 assert.equal(c.coverMatches({ ...identity, instanceId: 'deleted-instance' }, identity), false);
 assert.equal(c.coverMatches({ ...identity, generationId: 'regenerated' }, identity), false);
-const brief = { summary: 'نرگس در ایستگاه قدیمی پاکت آبی را باز می‌کند.', mood: 'Quiet mystery and anticipation', concept: 'A single blue envelope below an unlit station clock', palette: 'Muted blue, warm ivory, charcoal', evidence: [{ sourceId: 'C1', quote: 'نرگس در ایستگاه قدیمی پاکت آبی را باز کرد.' }] };
+const brief = { detailedSynopsis: 'نرگس در ایستگاه قدیمی پاکت آبی را باز می‌کند و سرنخی درباره گذشته خانواده‌اش پیدا می‌کند.', settingPeriod: 'An uncertain modern era; the excerpts do not establish a date.', setting: 'A quiet old railway station.', characters: 'Narges, the central character.', atmosphere: 'Quiet mystery and anticipation', visualMotifs: 'A blue envelope and a silent clock.', concept: 'A single blue envelope below an unlit station clock', palette: 'Muted blue, warm ivory, charcoal' };
 assert.deepEqual(c.validateCoverBrief(brief, request), brief);
-assert.throws(() => c.validateCoverBrief({ ...brief, summary: 'ورزش فوتبال و مسابقات جهانی موضوع اصلی است.' }, request), error => error.reason === 'brief_summary_overlap');
-assert.throws(() => c.validateCoverBrief({ ...brief, evidence: [{ sourceId: 'C1', quote: 'جمله‌ای که در متن وجود ندارد.' }] }, request), error => error.reason === 'brief_quote_not_found');
-assert.equal(c.validateCoverBrief({ ...brief, evidence: [{ sourceId: 'C1', quote: 'نرگس\u200c در ایستگاه قدیمی پاکت آبی را باز کرد.' }] }, request).summary, brief.summary);
+assert.equal(c.validateCoverBrief({ detailedSynopsis: 'A short but imperfect dossier.' }, request).detailedSynopsis, 'A short but imperfect dossier.');
+assert.throws(() => c.validateCoverBrief([], request), error => error.reason === 'brief_shape');
 const prompt = c.coverPrompt(brief);
-assert.ok(prompt.includes(brief.summary) && prompt.includes(brief.mood) && prompt.includes('One strong symbolic subject') && prompt.includes('No text'));
+assert.ok(prompt.includes(brief.detailedSynopsis) && prompt.includes(brief.settingPeriod) && prompt.includes(brief.characters) && prompt.includes(brief.atmosphere) && prompt.includes('One strong symbolic subject') && prompt.includes('No text'));
 
 // Whole-book cover material has no route into the ordinary K-gated request.
 const state = { book: { id: identity.documentId, instanceId: identity.instanceId, pageCount: 2, reading: { K: { pdf_page_index: 1, offset: 0 }, F: { pdf_page_index: 2, offset: 0 }, V: { pdf_page_index: 1, zoom_or_fit: 'width' }, boundary_revision: 0 } }, generationId: identity.generationId,
@@ -54,9 +53,10 @@ const mockFetch = async (url, options) => {
   if (String(url).includes('/chat/completions')) {
     assert.equal(options.headers.Authorization, 'Bearer synthetic-chat-key');
     assert.equal(body.model, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
-    assert.equal(body.response_format.json_schema.schema.properties.evidence.items.properties.sourceId.enum[0], 'C1');
+    assert.ok(body.response_format.json_schema.schema.properties.detailedSynopsis);
+    assert.equal(body.max_tokens, 3000);
     if (mode === 'quota') return Response.json({ error: 'private upstream detail' }, { status: 429 });
-    const content = mode === 'malformed' ? '{' : JSON.stringify(mode === 'invalid' ? { ...brief, evidence: [] } : brief);
+    const content = mode === 'malformed' ? '{' : JSON.stringify(mode === 'invalid' ? [] : brief);
     return Response.json({ choices: [{ finish_reason: 'stop', message: { content, reasoning: 'PRIVATE_REASONING' } }], usage: { prompt_tokens: 90, completion_tokens: 60, total_tokens: 150 } });
   }
   assert.equal(String(url), COVER_IMAGE_URL);
@@ -96,11 +96,11 @@ try {
   const imageRequest = lines.find(row => row.traceId === traceId && row.event === 'image.request');
   assert.ok(imageRequest?.data.prompt.includes(brief.concept));
   assert.equal(imageRequest.data.model, 'black-forest-labs/flux.1-schnell');
-  assert.ok(lines.some(row => row.traceId === traceId && row.event === 'brief.validated' && row.data.summary === brief.summary));
+  assert.ok(lines.some(row => row.traceId === traceId && row.event === 'brief.validated' && row.data.detailedSynopsis === brief.detailedSynopsis));
   const briefRequest = lines.find(row => row.traceId === traceId && row.event === 'brief.request');
   assert.ok(briefRequest.data.messages[1].content.includes(request.sources[0].text));
-  assert.ok(lines.some(row => row.traceId === traceId && row.event === 'brief.response_text' && row.data.content.includes(brief.summary)));
-  assert.ok(lines.some(row => row.traceId === traceId && row.event === 'brief.rejected' && row.data.reason === 'brief_evidence_count'));
+  assert.ok(lines.some(row => row.traceId === traceId && row.event === 'brief.response_text' && row.data.content.includes(brief.detailedSynopsis)));
+  assert.ok(lines.some(row => row.traceId === traceId && row.event === 'brief.rejected' && row.data.reason === 'brief_shape'));
   assert.ok(lines.some(row => row.traceId === traceId && row.event === 'brief.rejected' && row.data.reason === 'brief_json_invalid'));
   assert.ok(lines.some(row => row.traceId === traceId && row.event === 'image.validated'));
   assert.ok(lines.some(row => row.traceId === traceId && row.event === 'job.failed' && row.data.error === 'chatRateLimit'));
@@ -113,5 +113,5 @@ try {
   const root = resolve(tmpdir()) + sep;
   assert.ok(resolve(folder).startsWith(root)); await rm(folder, { recursive: true, force: true });
 }
-console.log('PASS: whole-book cover sampling/coverage and separate K-gated chat; source evidence/brief/identity checks; fixed NVIDIA two-stage wire contract; private keys/reasoning; no image after invalid brief or quota; usage with unknown costs; exact local model prompts and response text logged with secrets/reasoning/image bytes excluded; local origin guard (synthetic only).');
+console.log('PASS: whole-book cover sampling/coverage and separate K-gated chat; permissive detailed cover dossier; fixed NVIDIA two-stage wire contract; private keys/reasoning; no image after malformed top-level brief or quota; usage with unknown costs; exact local model prompts and response text logged with secrets/reasoning/image bytes excluded; local origin guard (synthetic only).');
 console.log('NOT TESTED: live provider/model quality, actual image decode/render, IndexedDB migration and browser cancellation/cross-tab interactions.');
