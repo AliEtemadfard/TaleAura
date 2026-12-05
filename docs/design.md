@@ -1,10 +1,10 @@
 # Experience and visual design
 
-Status: **Phase 3 companion, explicit boundaries and Phase 2 text panel implemented; character/media surfaces remain proposed**. Reader/panel interactions, language switching, mobile layouts and accessibility remain **NOT TESTED** in-browser. Computer Use is prohibited. Confirmed scope is in [product](product.md).
+Status: **Phase 3 companion, explicit boundaries, Phase 2 text panel and the separately authorized AI cover feature implemented; character/scene/audio surfaces remain proposed**. Reader/panel interactions, language switching, mobile layouts and accessibility remain **NOT TESTED** in-browser. Computer Use is prohibited. Confirmed scope is in [product](product.md).
 
 ## Reader-first redesign (implemented, 2026-12-05)
 
-**Confirmed:** replace the plain, explanation-heavy UI with a quiet reading room and an on-demand companion. **Proposed design choices, implemented:** warm off-white surfaces, moss-green controls, restrained terracotta accents, five deterministic typographic cover treatments, and a compact spark avatar. Covers use only the existing filename-derived title and document hash; they are interface decoration, not original publisher covers or generated story imagery.
+**Confirmed:** replace the plain, explanation-heavy UI with a quiet reading room and an on-demand companion. **Proposed design choices, implemented:** warm off-white surfaces, moss-green controls, restrained terracotta accents, five deterministic typographic fallback cover treatments, and a compact spark avatar. Fallback covers use only the existing filename-derived title and document hash; generated artwork is a separate amendment below. Neither is original publisher artwork.
 
 The library has a last-opened-book continuation card, title/filename search, recent-import/title sorting and a responsive cover grid. The thin position bar represents V (viewing position), never confirmed reading or K/F. Import/storage guidance is in an expandable footer and settings; validation errors still appear when relevant. No placeholder titles or invented reading statistics are shown.
 
@@ -15,6 +15,14 @@ The companion starts hidden and opens beside the book on screens above 900 px. A
 A short provider/excerpt-sharing disclosure and the confirmed physical-page boundary remain visible in the companion. Range controls, full privacy explanation, memory counts and session details open on request. New books show a confirm-reading action; its separate form still asks about every page through the proposed boundary. Clear-chat/memory lives in a conversation menu with a separate confirmation. Source buttons, optional quote evidence and summary coverage remain intact. Private-debug mode has a compact disclosure with the full existing notice behind it. The composer stays at the panel edge while conversation/history scroll independently. Selecting an extracted passage opens the companion and closes text inspection without authorizing the passage.
 
 **Verified:** production build including TypeScript, original six-page extraction fixture and synthetic companion/provider checks. **NOT TESTED:** visual rendering, real keyboard/focus/scroll interactions, RTL/LTR layout, touch/phone keyboard, responsiveness and browser storage. No Computer Use, inference call, new dependency or storage migration was introduced for this redesign.
+
+## AI cover amendment (implemented, 2026-12-05)
+
+**Confirmed:** the user permits whole-book context and possible story hints for covers. Newly imported PDFs queue one cover, with quiet pending/cancel status below the library card. Existing books offer creation; completed covers expose explicit regeneration and context coverage in details. Errors stay on the card and never block opening/reading the original PDF. No generated sample is substituted for a failed request.
+
+**Implemented design choices:** Nemotron summarizes bounded excerpts distributed through the book and supplies mood, a single symbolic subject and a restrained palette. NVIDIA FLUX.1-schnell produces square artwork composed for a portrait crop; CSS layers the existing title separately over a darkened edge. The main subject should remain centered, with negative space, no model lettering and no collage. This is a prompt/design goal, not a verified quality guarantee. Generated provenance, whole-book spoiler warning, excerpt-sharing disclosure and long-text sampling notice use centralized Persian/English keys. The private `.local/cover-debug.jsonl` includes the validated synopsis and exact final image prompt, so it can contain plot details; it omits raw PDF excerpts, image bytes and secrets. Cover content never enters the companion. Original PDF typography is untouched.
+
+**Verified:** production build and synthetic pipeline checks. **NOT TESTED:** actual generated composition, crop/title legibility, RTL/LTR rendering, responsive layout, focus, cancellation and IndexedDB behavior. See [setup and limits](../README.md#ai-book-covers).
 
 ## Current Phase 1 surfaces
 

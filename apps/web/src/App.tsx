@@ -1,16 +1,26 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './Icons';
 import { translator, type Language, type MessageKey } from './i18n';
-import { addBook, getBook, getLanguage, listBooks, removeBook, saveLanguage, saveView, type Book, type View } from './storage';
+import { addBook, getBook, getLanguage, listBooks, removeBook, requestCover, saveLanguage, saveView, type Book, type View } from './storage';
+import { useCovers, coverErrorKey, reportCoverDebug } from './useCovers';
+import type { CoverRecord } from './cover';
 
 const Reader = lazy(() => import('./Reader'));
 type Notice = { key: MessageKey; error?: boolean };
 
-function BookCover({ book, small = false }: { book: Book; small?: boolean }) {
+function BookCover({ book, cover, small = false }: { book: Book; cover?: CoverRecord; small?: boolean }) {
+  const [url, setUrl] = useState<{ image: Blob; url: string } | null>(null);
+  const image = cover?.status === 'ready' ? cover.image : undefined;
+  useEffect(() => {
+    if (!image) { setUrl(null); return; }
+    const value = URL.createObjectURL(image); setUrl({ image, url: value });
+    return () => URL.revokeObjectURL(value);
+  }, [image]);
   const tone = [...book.id.slice(0, 12)].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 5;
-  return <div className={`book-cover cover-tone-${tone} ${small ? 'cover-small' : ''}`} aria-hidden="true">
+  return <div className={`book-cover cover-tone-${tone} ${small ? 'cover-small' : ''} ${image ? 'cover-generated' : ''}`} aria-hidden="true">
+    {image && url?.image === image && <img className="cover-image" src={url.url} alt="" onLoad={() => cover && reportCoverDebug(cover.jobId, 'client.cover_rendered', { mime: image.type, width: 1024, height: 1024 })} />}
     <span className="cover-format">PDF <span>·</span> TaleAura</span>
-    <div className="cover-ornament"><span /><Icon name="book" size={34} /><span /></div>
+    {!image && <div className="cover-ornament"><span /><Icon name="book" size={34} /><span /></div>}
     <bdi dir="auto" className="cover-title">{book.title}</bdi><span className="cover-rule" />
   </div>;
 }
@@ -24,6 +34,7 @@ function Modal({ titleId, close, children }: { titleId: string; close: () => voi
 export default function App() {
   const [language, setLanguage] = useState<Language>('fa');
   const [books, setBooks] = useState<Book[]>([]);
+  const { covers, refresh: refreshCovers } = useCovers(books);
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -107,6 +118,10 @@ export default function App() {
   const filteredBooks = books.filter(book => `${book.title} ${book.filename}`.normalize('NFKC').toLocaleLowerCase(language).includes(query.trim().normalize('NFKC').toLocaleLowerCase(language)))
     .sort((a, b) => sort === 'title' ? a.title.localeCompare(b.title, language) : b.importedAt - a.importedAt);
   function openBook(id: string) { setNotice(null); setActiveId(id); }
+  async function changeCover(book: Book, cancel = false) {
+    try { await requestCover(book, cancel); await refreshCovers(); }
+    catch { setNotice({ key: 'storageError', error: true }); }
+  }
   const languageSelect = <select aria-label={t('language')} value={language} onChange={event => void changeLanguage(event.target.value)} className="language-select"><option value="fa" lang="fa">فارسی</option><option value="en" lang="en">English</option></select>;
 
   return <>
@@ -126,7 +141,7 @@ export default function App() {
       </section>
       {resumeBook && !query && <section className="resume-card" aria-labelledby="resume-heading">
         <div className="resume-copy"><span className="eyebrow">{t('recentlyOpened')}</span><h2 id="resume-heading"><bdi dir="auto">{resumeBook.title}</bdi></h2><p>{t('readingPosition', { page: number(resumeBook.reading.V.pdf_page_index + 1), total: number(resumeBook.pageCount) })}</p><button className="primary-button" onClick={() => openBook(resumeBook.id)}>{t('continueReading')}<Icon name={language === 'fa' ? 'left' : 'right'} size={18} /></button></div>
-        <div className="resume-art"><BookCover book={resumeBook} small /></div>
+        <div className="resume-art"><BookCover book={resumeBook} cover={covers.find(c => c.documentId === resumeBook.id)} small /></div>
       </section>}
       <section className="shelf-section" aria-labelledby="shelf-heading" aria-busy={loading || importing}>
         <div className="shelf-toolbar"><div className="section-heading"><h2 id="shelf-heading">{t('allBooks')}</h2><span className="count-badge">{number(books.length)}</span></div>
@@ -134,14 +149,19 @@ export default function App() {
         </div>
         {loading ? <div className="empty-library" role="status">{t('loadingLibrary')}</div> : books.length === 0 ? <div className="empty-library"><div className="empty-illustration" aria-hidden="true"><div /><Icon name="book" size={62} /><div /></div><h3>{t('emptyTitle')}</h3><button className="primary-button" disabled={importing} onClick={() => picker.current?.click()}><Icon name="plus" />{t('addPdf')}</button></div> : filteredBooks.length === 0 ? <div className="empty-library"><Icon name="search" size={36} /><p>{t('noBooksFound')}</p><button className="text-button" onClick={() => setQuery('')}>{t('clearSearch')}</button></div> : <div className="book-grid">{filteredBooks.map(book => {
           const percent = book.lastOpenedAt ? Math.round((book.reading.V.pdf_page_index + 1) / book.pageCount * 100) : 0;
+          const cover = covers.find(c => c.documentId === book.id && c.instanceId === book.instanceId);
+          const coverBusy = cover?.status === 'queued' || cover?.status === 'working';
           return <article className="book-card" key={book.id}>
-            <div className="cover-wrap"><button className="cover-button" aria-label={`${t(book.lastOpenedAt ? 'continueReading' : 'openBook')}: ${book.title}`} onClick={() => openBook(book.id)}><BookCover book={book} /></button><button className="book-remove icon-button" title={t('remove')} aria-label={t('removeBook', { name: book.filename })} onClick={() => { setRemoveFailed(false); setDeleteTarget(book); }}><Icon name="trash" size={17} /></button></div>
+            <div className="cover-wrap"><button className="cover-button" aria-label={`${t(book.lastOpenedAt ? 'continueReading' : 'openBook')}: ${book.title}`} onClick={() => openBook(book.id)}><BookCover book={book} cover={cover} /></button><button className="book-remove icon-button" title={t('remove')} aria-label={t('removeBook', { name: book.filename })} onClick={() => { setRemoveFailed(false); setDeleteTarget(book); }}><Icon name="trash" size={17} /></button></div>
             <div className="book-info"><h3><button className="book-title-button" onClick={() => openBook(book.id)}><bdi dir="auto">{book.title}</bdi></button></h3><div className="book-meta"><span>{t('pages', { count: number(book.pageCount) })}</span><span>{book.lastOpenedAt ? t('textPage', { page: number(book.reading.V.pdf_page_index + 1) }) : t('firstPage')}</span></div><div className="view-progress" role="meter" aria-label={t('viewProgress', { percent: number(percent) })} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percent}%` }} /></div></div>
+            <div className="cover-controls" aria-live="polite">
+              {coverBusy ? <><span>{t('coverWorking')}</span><button className="text-button" onClick={() => void changeCover(book, true)}>{t('cancelAction')}</button></> : cover?.status === 'ready' ? <details><summary>{t('coverGenerated')}</summary><p>{t('coverSpoiler')}</p><p>{t('coverCoverage', { supplied: number(cover.coverage?.suppliedPages ?? 0), total: number(book.pageCount) })}</p>{cover.coverage && cover.coverage.suppliedCharacters < cover.coverage.availableCharacters && <p>{t('coverSampled')}</p>}<button className="text-button" onClick={() => void changeCover(book)}>{t('coverRegenerate')}</button></details> : <>{cover?.status === 'error' && <p className="error-text">{t(coverErrorKey(cover.error))}</p>}<button className="text-button" disabled={offline} onClick={() => void changeCover(book)}>{t('coverCreate')}</button></>}
+            </div>
           </article>;
         })}</div>}
         {importing && <p className="import-status" role="status">{t('importing')}</p>}
       </section>
-      <footer className="library-footer"><span className="local-badge"><Icon name="check" size={16} />{t('localBadge')}</span><details className="library-help"><summary>{t('libraryHelp')}</summary><p>{t('importHelp')}</p><p>{t('localNotice')}</p></details></footer>
+      <footer className="library-footer"><span className="local-badge"><Icon name="check" size={16} />{t('localBadge')}</span><details className="library-help"><summary>{t('libraryHelp')}</summary><p>{t('importHelp')}</p><p>{t('localNotice')}</p><p>{t('coverPrivacy')}</p></details></footer>
     </main>}
     {settings && <Modal titleId="settings-heading" close={() => setSettings(false)}><div className="modal-heading"><h2 id="settings-heading">{t('settingsHeading')}</h2><button className="icon-button" aria-label={t('close')} onClick={() => setSettings(false)}>×</button></div><label className="setting-row"><span>{t('language')}</span>{languageSelect}</label><p className="muted">{t('languageHint')}</p><hr /><h3>{t('storageHeading')}</h3><p className="muted">{t('localNotice')}</p><p className="muted">{t('settingsPdf')}</p><button className="primary-button" onClick={() => setSettings(false)}>{t('close')}</button></Modal>}
     {deleteTarget && <Modal titleId="remove-heading" close={() => { if (!removing) setDeleteTarget(null); }}><h2 id="remove-heading">{t('removeHeading')}</h2><p className="delete-filename"><bdi dir="auto">{deleteTarget.filename}</bdi></p><p className="muted">{t('removeBody')}</p>{removeFailed && <p className="error-text" role="alert">{t('storageError')}</p>}<div className="modal-actions"><button className="quiet-button" autoFocus disabled={removing} onClick={() => setDeleteTarget(null)}>{t('cancel')}</button><button className="danger-button" disabled={removing} onClick={() => void confirmRemove()}>{t(removing ? 'removing' : 'confirmRemove')}</button></div></Modal>}

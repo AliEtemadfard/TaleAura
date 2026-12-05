@@ -1,0 +1,109 @@
+// Synthetic text and provider responses only. Never uses .env or live credentials.
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
+import { loadCover, loadCompanion } from './load-companion.mjs';
+import { createCompanionServer } from './companion-server.mjs';
+import { COVER_IMAGE_URL, decodeCoverImage } from './cover-provider.mjs';
+
+const c = await loadCover(), chat = await loadCompanion();
+const identity = { documentId: 'original-cover-book', instanceId: 'instance-1', generationId: 'generation-1', jobId: 'cover-job-1' };
+const makePage = (i, text, doc = identity.documentId) => ({ documentId: doc, generationId: identity.generationId, pdfPageIndex: i, rawText: text, warnings: [], blocks: [] });
+const text = 'نرگس در ایستگاه قدیمی پاکت آبی را باز کرد. ساعت خاموش بود.';
+const request = c.buildCoverRequest(identity, [makePage(0, text), makePage(1, 'راز پایان کتاب در نامهٔ مادر نوشته شده بود.'), makePage(0, 'OTHER_BOOK', 'other')], 2);
+assert.equal(request.sources.length, 2);
+assert.ok(JSON.stringify(c.coverMessages(request)).includes('راز پایان'));
+assert.ok(!JSON.stringify(request).includes('OTHER_BOOK'));
+assert.deepEqual(c.validateCoverRequest(request), request);
+const long = c.buildCoverRequest(identity, Array.from({ length: 100 }, (_, i) => makePage(i, text.repeat(80))), 100);
+assert.equal(long.sources.length, 48); assert.equal(long.sources.at(-1).pdfPageIndex, 99);
+assert.ok(long.coverage.suppliedCharacters <= 48_000 && long.coverage.suppliedCharacters < long.coverage.availableCharacters);
+assert.throws(() => c.validateCoverRequest({ ...request, sources: [...request.sources, request.sources[0]] }), /coverInvalid/);
+assert.throws(() => c.buildCoverRequest(identity, [makePage(0, '')], 1), /coverNoText/);
+assert.equal(c.coverMatches({ ...identity, jobId: 'old' }, identity), false);
+assert.equal(c.coverMatches({ ...identity, instanceId: 'deleted-instance' }, identity), false);
+assert.equal(c.coverMatches({ ...identity, generationId: 'regenerated' }, identity), false);
+const brief = { summary: 'نرگس در ایستگاه قدیمی پاکت آبی را باز می‌کند.', mood: 'Quiet mystery and anticipation', concept: 'A single blue envelope below an unlit station clock', palette: 'Muted blue, warm ivory, charcoal', evidence: [{ sourceId: 'C1', quote: 'نرگس در ایستگاه قدیمی پاکت آبی را باز کرد.' }] };
+assert.deepEqual(c.validateCoverBrief(brief, request), brief);
+assert.throws(() => c.validateCoverBrief({ ...brief, summary: 'ورزش فوتبال و مسابقات جهانی موضوع اصلی است.' }, request), /coverInvalid/);
+assert.throws(() => c.validateCoverBrief({ ...brief, evidence: [{ sourceId: 'C1', quote: 'جمله‌ای که در متن وجود ندارد.' }] }, request), /coverInvalid/);
+const prompt = c.coverPrompt(brief);
+assert.ok(prompt.includes(brief.summary) && prompt.includes(brief.mood) && prompt.includes('One strong symbolic subject') && prompt.includes('No text'));
+
+// Whole-book cover material has no route into the ordinary K-gated request.
+const state = { book: { id: identity.documentId, instanceId: identity.instanceId, pageCount: 2, reading: { K: { pdf_page_index: 1, offset: 0 }, F: { pdf_page_index: 2, offset: 0 }, V: { pdf_page_index: 1, zoom_or_fit: 'width' }, boundary_revision: 0 } }, generationId: identity.generationId,
+  pages: request.sources.map(s => ({ ...makePage(s.pdfPageIndex, s.text), blocks: [{ id: 'block-' + s.id, rawStart: 0, rawEnd: Array.from(s.text).length, normalizedText: s.text }] })),
+  conversation: { documentId: identity.documentId, instanceId: identity.instanceId, epoch: 'chat-1', turns: [] } };
+const ordinary = chat.buildRequest(state, 'نرگس کجا بود؟', 'question');
+assert.ok(!JSON.stringify(chat.modelMessages(ordinary)).includes('راز پایان'));
+
+// Header-shaped binary is deliberately synthetic, not a genuine generated image.
+const bytes = Buffer.alloc(32); Buffer.from([137,80,78,71,13,10,26,10]).copy(bytes);
+const artifact = { artifacts: [{ base64: bytes.toString('base64'), finishReason: 'SUCCESS' }] };
+assert.equal(decodeCoverImage(artifact).mime, 'image/png');
+assert.throws(() => decodeCoverImage({ artifacts: [{ base64: Buffer.from('<svg>unsafe</svg>').toString('base64') }] }));
+assert.throws(() => decodeCoverImage({ artifacts: [{ ...artifact.artifacts[0], finishReason: 'CONTENT_FILTERED' }] }));
+const folder = await mkdtemp(join(tmpdir(), 'taleaura-cover-check-'));
+const headers = { 'Content-Type': 'application/json', Origin: 'http://127.0.0.1:5173' };
+let mode = 'ok', calls = [];
+const mockFetch = async (url, options) => {
+  const body = JSON.parse(options.body); calls.push({ url: String(url), body });
+  if (String(url).includes('/chat/completions')) {
+    assert.equal(options.headers.Authorization, 'Bearer synthetic-chat-key');
+    assert.equal(body.model, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
+    assert.equal(body.response_format.json_schema.schema.properties.evidence.items.properties.sourceId.enum[0], 'C1');
+    if (mode === 'quota') return Response.json({ error: 'private upstream detail' }, { status: 429 });
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(mode === 'invalid' ? { ...brief, evidence: [] } : brief), reasoning: 'PRIVATE_REASONING' } }], usage: { prompt_tokens: 90, completion_tokens: 60, total_tokens: 150 } });
+  }
+  assert.equal(String(url), COVER_IMAGE_URL);
+  assert.equal(options.headers.Authorization, 'Bearer synthetic-image-key');
+  assert.equal(body.samples, 1); assert.equal(body.steps, 4); assert.equal(body.width, 1024);
+  assert.ok(body.prompt.includes(brief.concept));
+  return Response.json(artifact);
+};
+const server = await createCompanionServer({ provider: 'nvidia', key: 'synthetic-chat-key', imageKey: 'synthetic-image-key' }, { fetch: mockFetch, usageDirectory: folder, debugDirectory: folder, coverDebugDirectory: folder });
+server.listen(0, '127.0.0.1'); await once(server, 'listening');
+const base = `http://127.0.0.1:${server.address().port}`;
+const post = (body = request, extraHeaders = {}) => fetch(base + '/api/companion/cover', { method: 'POST', headers: { ...headers, ...extraHeaders }, body: JSON.stringify(body) });
+try {
+  const status = await fetch(base + '/api/companion/status').then(r => r.json());
+  assert.equal(status.coversConfigured, true); assert.ok(!JSON.stringify(status).includes('synthetic-'));
+  const traceId = '12345678-1234-4234-8234-123456789abc';
+  const postWithTrace = () => fetch(base + '/api/companion/cover', { method: 'POST', headers: { ...headers, 'X-Taleaura-cover-trace': traceId }, body: JSON.stringify(request) });
+  let response = await postWithTrace(); assert.equal(response.status, 200);
+  const result = await response.json(); assert.deepEqual(result.identity, identity);
+  assert.ok(!JSON.stringify(result).includes('PRIVATE_REASONING') && !JSON.stringify(result).includes('synthetic-image-key'));
+  assert.equal(calls.length, 2);
+  mode = 'invalid'; calls = []; response = await postWithTrace(); assert.equal(response.status, 400); assert.equal(calls.length, 1);
+  mode = 'quota'; calls = []; response = await postWithTrace(); assert.equal(response.status, 502); assert.deepEqual(await response.json(), { error: 'chatRateLimit' }); assert.equal(calls.length, 1);
+  calls = []; response = await post({ ...request, purpose: 'ordinary_chat' }); assert.equal(response.status, 400); assert.equal(calls.length, 0);
+  response = await post(request, { Origin: 'https://untrusted.example' }); assert.equal(response.status, 403); assert.equal(calls.length, 0);
+  const report = (event, data) => fetch(base + '/api/companion/cover-debug', { method: 'POST', headers, body: JSON.stringify({ traceId, event, data }) });
+  assert.equal((await report('client.image_decoded', { mime: 'image/png', width: 1024, height: 1024 })).status, 200);
+  assert.equal((await report('client.cover_saved', { mime: 'image/png', width: 1024, height: 1024 })).status, 200);
+  assert.equal((await report('client.cover_rendered', { mime: 'image/png', width: 1024, height: 1024 })).status, 200);
+  assert.equal((await report('client.cover_failed', { error: 'coverInvalid', prompt: 'untrusted content' })).status, 400);
+  const ledger = JSON.parse(await readFile(join(folder, 'companion-usage.json'), 'utf8'));
+  assert.equal(ledger.calls.length, 4); assert.equal(ledger.totals.imagesRequested, 1); assert.equal(ledger.totals.imagesGeneratedReported, 1);
+  assert.equal(ledger.calls[1].purpose, 'cover_image'); assert.equal(ledger.calls[1].cost.usd, null);
+  assert.ok(!JSON.stringify(ledger).includes('نرگس') && !JSON.stringify(ledger).includes('synthetic-image-key'));
+  const lines = (await readFile(join(folder, 'cover-debug.jsonl'), 'utf8')).trim().split(/\r?\n/).map(line => JSON.parse(line));
+  const imageRequest = lines.find(row => row.traceId === traceId && row.event === 'image.request');
+  assert.ok(imageRequest?.data.prompt.includes(brief.concept));
+  assert.equal(imageRequest.data.model, 'black-forest-labs/flux.1-schnell');
+  assert.ok(lines.some(row => row.traceId === traceId && row.event === 'brief.validated' && row.data.summary === brief.summary));
+  assert.ok(lines.some(row => row.traceId === traceId && row.event === 'image.validated'));
+  assert.ok(lines.some(row => row.traceId === traceId && row.event === 'job.failed' && row.data.error === 'chatRateLimit'));
+  for (const event of ['client.image_decoded', 'client.cover_saved', 'client.cover_rendered']) assert.ok(lines.some(row => row.traceId === traceId && row.event === event));
+  assert.ok(!JSON.stringify(lines).includes('synthetic-image-key') && !JSON.stringify(lines).includes('synthetic-chat-key'));
+  assert.ok(!JSON.stringify(lines).includes('PRIVATE_REASONING') && !JSON.stringify(lines).includes(artifact.artifacts[0].base64));
+  assert.ok(!JSON.stringify(lines).includes('راز پایان کتاب در نامهٔ مادر'));
+} finally {
+  await new Promise(resolve => server.close(resolve)); server.closeAllConnections();
+  const root = resolve(tmpdir()) + sep;
+  assert.ok(resolve(folder).startsWith(root)); await rm(folder, { recursive: true, force: true });
+}
+console.log('PASS: whole-book cover sampling/coverage and separate K-gated chat; source evidence/brief/identity checks; fixed NVIDIA two-stage wire contract; private keys/reasoning; no image after invalid brief or quota; usage with unknown costs; local prompt/process log with secrets/source text/image bytes excluded; local origin guard (synthetic only).');
+console.log('NOT TESTED: live provider/model quality, actual image decode/render, IndexedDB migration and browser cancellation/cross-tab interactions.');

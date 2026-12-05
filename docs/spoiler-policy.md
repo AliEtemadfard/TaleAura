@@ -8,6 +8,8 @@ The interface supports Persian RTL and English LTR with a persistent switch. Per
 
 The system should use evidence only from the reader-confirmed prefix of this particular PDF. It should neither confirm a future premise supplied by a question nor hint that a later revelation exists. This is conservative risk reduction, not absolute spoiler prevention: pretrained models may know famous novels, validators can fail, extraction can misorder text, and a user cannot unsee an output after it is delivered. Original PDF pages remain freely navigable; this policy limits AI-derived assistance, not access to the user's book.
 
+**Confirmed narrow exception (2026-12-05):** for AI library covers only, the user explicitly authorizes bounded excerpts sampled from the entire book, including text after K/V, and accepts that the synopsis, artwork or local cover log may suggest later events. This does not change K/F or authorize the companion, history, saved memory, scene illustration, audio or any other derived content. Cover prompt/context and asset storage use separate paths. See [cover flow and disclosure](../README.md#ai-book-covers).
+
 ## Phase 2 preparation and Phase 3 source filtering
 
 Whole-document extraction is internal preparation, not AI permission. The explicit Book text panel, like manually opening an original PDF page, may expose the user's selected page irrespective of K; selecting it for the companion still requires eligible source coordinates. Model context is clipped to [start,K) BEFORE retrieval. Neither full extraction nor cached normalized text authorizes future facts.

@@ -1,6 +1,6 @@
 # Sequential implementation roadmap
 
-Status: **Phases 1–3 implemented, 2026-12-02**. Phase 3 uses bounded lexical retrieval, explicit confirmation/correction, per-book chat and a loopback relay with the selected NVIDIA model, free-only OpenRouter and optional Ollama. Current authorization includes the confirmed 2026-12-03 local book-memory amendment to Phase 3 and its source publication. One authorized NVIDIA synthetic live smoke passed; no paid upgrade or deployment; browser acceptance/live-model quality remain **NOT TESTED**. Accessible-text PDFs only; no OCR or Phase 2A/2B split. Computer Use is prohibited.
+Status: **Phases 1–3 implemented, 2026-12-02; cover-only whole-book exception implemented, 2026-12-05**. Phase 3 uses bounded lexical retrieval, explicit confirmation/correction, per-book chat and a loopback relay with the selected NVIDIA model, free-only OpenRouter and optional Ollama. Current authorization includes the confirmed local book-memory and separate whole-book AI cover amendments; the cover log is a local content-debug exception. One authorized NVIDIA synthetic live smoke passed; no paid upgrade or deployment; browser acceptance/live-model quality remain **NOT TESTED**. Accessible-text PDFs only; no OCR or Phase 2A/2B split. Computer Use is prohibited.
 
 **Verified provider transport repair (2026-12-03):** direct Node requests reproduced HTML HTTP 403; Windows HTTP via its existing system proxy reached public metadata with HTTP 200. The relay now supports explicit server-only `TALEAURA_HTTPS_PROXY` using Undici 6, leaving local traffic direct and fixed provider/model restrictions intact. One updated-relay synthetic request returned HTTP 200 with a schema-valid clarification. Focused synthetic checks cover proxy routing/privacy/failure handling. Long-term provider availability and live answer quality remain **Unresolved / NOT TESTED**. No fallback or automatic transport retry is introduced; the separately authorized 2026-12-05 relevance-correction path is described below. See [access diagnostic](../README.md#configure-the-companion-nvidia-hosted-api).
 
@@ -100,6 +100,8 @@ Common contracts: [product](product.md), [design](design.md), [architecture](arc
 
 ## Phase 4 — Progressive character and story memory
 
+**Separate confirmed amendment, implemented 2026-12-05:** generation of a library cover may use bounded text sampled from across the whole book, independent of K/V and with a spoiler notice. This is not Phase 4 progressive memory and its summary/artwork never feed that memory or companion. Prompt monitoring uses the separately requested private `.local/cover-debug.jsonl`; see [cover behavior](../README.md#ai-book-covers).
+
 **Dependencies:** Phase 3 grounded companion, authorized evidence envelopes and shared invalidation; Phase 2 reliable sources.
 
 **Small tasks:** extract small source-backed facts from newly confirmed eligible text; record introduced names, ambiguous aliases and relationships without future disambiguation; compose current-boundary notes from eligible facts; add character panel and story recap action; support re-extraction/correction invalidation and deletion; evaluate contradiction/uncertainty without guessing.
@@ -110,7 +112,7 @@ Common contracts: [product](product.md), [design](design.md), [architecture](arc
 
 **Verification:** every boundary in the golden knowledge table; ambiguous-name/alias and contradictory-evidence cases; correction/reopen/cache races; source-level fact review; token/cost comparison against Phase 3 without whole-book memory; shared grounding/spoiler regressions.
 
-**Exclusions:** omniscient biographies, graph database, cross-book identities, global relationship maps, illustrations/audio and deployment.
+**Exclusions:** omniscient biographies, graph database, cross-book identities, global relationship maps, scene illustrations/audio and deployment. The separate whole-book cover exception does not authorize these features.
 
 ## Phase 5 — Scene illustrations
 
@@ -124,7 +126,7 @@ Common contracts: [product](product.md), [design](design.md), [architecture](arc
 
 **Verification:** inspect all scene prompt envelopes across story boundaries; at least 10 authorized live outputs reviewed for fidelity/spoiler cues; at least 20 navigation/correction race trials; offline/error/disabled cases; private-asset access tests; request/retry/cache cost accounting. Measure stable-view delay and PDF navigation while generation is running.
 
-**Exclusions:** automatic paid generation per page, video, cover/character generation from whole-book descriptions, audio/music work and deployment. Test placeholders never appear as live generated images.
+**Exclusions:** automatic paid scene generation per page, video, character generation from whole-book descriptions, library-cover changes to the original PDF, audio/music work and deployment. Whole-book library covers are the separately authorized feature above. Test placeholders never appear as live generated images.
 
 ## Phase 6 — Adaptive audio, then dedicated music generation
 

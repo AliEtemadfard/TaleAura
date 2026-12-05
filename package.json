@@ -15,7 +15,8 @@
     "check:extraction": "node scripts/check-extraction.mjs",
     "companion": "node scripts/companion-server.mjs",
     "check:companion": "node scripts/check-companion.mjs",
-    "check:dev": "node scripts/check-dev.mjs"
+    "check:dev": "node scripts/check-dev.mjs",
+    "check:cover": "node scripts/check-cover.mjs"
   },
   "dependencies": {
     "@fontsource/vazirmatn": "5.3.0",

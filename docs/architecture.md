@@ -42,7 +42,7 @@ There is no persistent background process when the book/app is closed, no queue 
 
 ## IndexedDB schema and migration
 
-Database `ai-book` advances non-destructively through extraction version 2 to **3** for chat. Existing stores are retained, not recreated:
+Database `ai-book` advances non-destructively through extraction version 2, chat version 3 and **4** for covers. Existing stores are retained, not recreated:
 
 | Store | Key / purpose |
 | --- | --- |
@@ -52,6 +52,7 @@ Database `ai-book` advances non-destructively through extraction version 2 to **
 | `extractions` | `documentId`; current extraction manifest |
 | `extractedPages` | Composite `[documentId, generationId, pdfPageIndex]`; index on document ID for deletion |
 | `conversations` | `documentId`; book-instance ID, clear-history epoch and up to 100 ordinary turns |
+| `covers` | `documentId`; book instance, job identity/lease, extraction generation, status, raster Blob, validated brief and coverage; separate from chat |
 
 Migration adds `instanceId` only to legacy book records that lack it and creates missing extraction stores/index and the conversation store. It preserves PDF bytes, metadata, language, viewing position and `K/F`. Migration and browser-storage behavior are **NOT TESTED** in a real browser.
 
@@ -65,7 +66,7 @@ A denied/full/blocked store produces localized errors and retry. Completed pages
 
 - `documentId` is the existing SHA-256 of exact original bytes. It is not a public authorization token. New bytes are a different book identity.
 - `instanceId` separates successive imports of those same bytes after deletion.
-- `extractionVersion` is currently `taleaura-text-1`; `schemaVersion` is 1 for extraction records (distinct from IndexedDB version 3). `pdfjsVersion` records the pinned engine. Bump algorithm/schema versions when ordering, normalization or serialization changes incompatibly.
+- `extractionVersion` is currently `taleaura-text-1`; `schemaVersion` is 1 for extraction records (distinct from IndexedDB version 4). `pdfjsVersion` records the pinned engine. Bump algorithm/schema versions when ordering, normalization or serialization changes incompatibly.
 - `generationId` is a UUID representing one extraction revision. Stable item/block IDs include document, version, generation, physical page index and an ordinal. Reopen/retry reuse them; regeneration deliberately changes them.
 - `pdfPageIndex` is zero-based and authoritative for order/navigation. PDF.js page calls use index + 1. `printedPageLabel` is an optional exact string from the PDF page-label catalog, not inferred from page text or used for ordering. A number drawn on a page may exist even when the catalog provides no label.
 - Each page has explicit previous/next physical page indexes in the same document/generation. Blocks never span pages. No semantic paragraph-continuation claim or cross-page text concatenation is made.
@@ -167,6 +168,18 @@ The companion reports receipt, persistence/preparation, rejection/discard and po
 Journal creation/redaction/write failures disable further writes and emit a fixed safe warning; successful answers and reading remain available. Partial response and event truncation are explicit. Files append across process sessions with unique session IDs and sequence numbers; there is no rotation, automatic deletion or cloud upload. Book deletion/clear does not erase this separately authorized diagnostic history. The user must restart their own npm session after configuration/source changes. See [README](../README.md#private-companion-debug-log) for the event inventory and retention details.
 
 **Verified:** actual local HTTP/file checks using synthetic fixtures cover successful/rejected/malformed/error/oversized responses, UI report validation, key/reasoning redaction, logging-off no-file behavior and unavailable storage. **NOT TESTED:** actual browser-render reports, forced-close completeness and private-book behavior. The journal itself adds no inference calls or runtime dependencies; separately authorized relevance repairs are described above.
+
+## Isolated whole-book cover pipeline (implemented, 2026-12-05)
+
+The confirmed cover-only exception permits whole-book excerpts and display even at K=0, without changing K/F. `cover.ts` defines the bounded request, distributed source sampling, brief validation and fixed art prompt. `useCovers.ts` serializes new-import jobs in the open app, reuses incremental extraction and checks actual raster decoding/dimensions. Reading and companion state are separate. A reader and cover worker can share the same compatible extraction generation; atomic set-based page commits preserve progress, although duplicate parsing can occur and responsiveness is NOT TESTED.
+
+IndexedDB v4 adds `covers`. Claim, lease heartbeat, source reads and final writes transactionally check the live book instance/job; generation-bound writes also recheck the current extraction. Deletion removes cover bytes/brief and prevents late resurrection. Regeneration invalidates prior-generation artwork. Cross-tab notifications are hints; an active job has a renewable two-minute lease, and expired/interrupted work becomes an explicit-retry error rather than automatic inference replay. Cover cancellation rotates job identity and discards late results; upstream work may already have consumed quota. K/view changes intentionally do not invalidate this explicitly authorized full-book cover.
+
+`POST /api/companion/cover` uses the existing loopback Host/Origin/JSON restrictions, a 400,000-byte body ceiling, one shared in-flight request, and one 180-second deadline. It accepts only the cover request purpose and bounded source/coverage envelope. The relay cannot independently authenticate browser-owned PDF state; this remains a local single-user feature, not a hosted authorization service. `cover-provider.mjs` first calls the existing fixed NVIDIA Nemotron endpoint with a cover JSON schema. Exact excerpt existence plus basic summary overlap are relevance checks, not semantic proof. It then constructs a restrained art prompt and requests one 1024-square FLUX.1-schnell image/four steps at the fixed NVIDIA URL. Image key, chat key and proxy stay server-side; redirects, arbitrary endpoints, fallback and provider retries are disabled. Bounded PNG/JPEG bytes are returned, never reasoning/upstream error text. The browser decodes the image and checks 1024-square dimensions before an identity-guarded save.
+
+Source windows are at most 48 pages / 48,000 Unicode code points, evenly distributed through available horizontal text, with within-page windows alternating start/middle/end. Coverage explicitly records missing/sample limits. Only synopsis/mood/concept/palette enter the image prompt. Cover sources/brief/bytes never enter companion retrieval, history, memory or companion debug events. Both stages use the existing metadata-only usage file with purpose `cover_brief` / `cover_image`, separate image counts and unknown prices. The separately authorized private `.local/cover-debug.jsonl` records job/model/status, validated synopsis and art direction, the exact final image prompt/parameters, provider response metadata and browser decode/save/render outcomes. A same-origin report endpoint accepts only fixed event names and bounded error/MIME/dimension fields. The log excludes excerpts, credentials, proxy values, model reasoning and image bytes; it remains until manually deleted. See [provider contract/setup/log](../README.md#ai-book-covers).
+
+**Verified:** build/type checking, authorized extraction fixture, synthetic cover/companion/startup CLI checks, including prompt-log content exclusions. **NOT TESTED:** live image-provider access/quality, browser image decode/render, crop/readability, migration/persistence and cross-tab/cancellation races. No deployment or paid upgrade.
 
 ## Future hosted service architecture, not current local implementation
 

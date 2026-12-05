@@ -1,5 +1,6 @@
 import { EXTRACTION_SCHEMA_VERSION, EXTRACTION_VERSION, type ExtractedPage, type ExtractionManifest } from './extraction';
 import { comparePosition, identityOf, rememberTurn, sameRequest, type Conversation, type RequestIdentity, type Snapshot, type Turn } from './companion';
+import { coverMatches, type CoverRecord, type CoverIdentity } from './cover';
 
 export type Zoom = 'width' | number;
 export type Position = { pdf_page_index: number; offset: number };
@@ -20,7 +21,7 @@ let connection: Promise<IDBDatabase> | undefined;
 function database(): Promise<IDBDatabase> {
   if (!connection) {
     connection = new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('ai-book', 3);
+      const request = indexedDB.open('ai-book', 4);
       let blocked = false;
       request.onupgradeneeded = () => {
         const db = request.result;
@@ -28,6 +29,7 @@ function database(): Promise<IDBDatabase> {
         if (!db.objectStoreNames.contains('pdfs')) db.createObjectStore('pdfs');
         if (!db.objectStoreNames.contains('preferences')) db.createObjectStore('preferences');
         if (!db.objectStoreNames.contains('conversations')) db.createObjectStore('conversations', { keyPath: 'documentId' });
+        if (!db.objectStoreNames.contains('covers')) db.createObjectStore('covers', { keyPath: 'documentId' });
         if (!db.objectStoreNames.contains('extractions')) db.createObjectStore('extractions', { keyPath: 'documentId' });
         if (!db.objectStoreNames.contains('extractedPages')) {
           const pages = db.createObjectStore('extractedPages', { keyPath: ['documentId', 'generationId', 'pdfPageIndex'] });
@@ -79,12 +81,14 @@ export const getBook = (id: string) => transaction<Book | undefined>(['books'], 
 export const getPdf = (id: string) => transaction<Blob | undefined>(['pdfs'], 'readonly', (tx, done) => {
   const req = tx.objectStore('pdfs').get(id); req.onsuccess = () => done(req.result);
 });
-export const addBook = (book: Book, pdf: Blob) => transaction<void>(['books', 'pdfs'], 'readwrite', tx => {
+export const addBook = (book: Book, pdf: Blob) => transaction<void>(['books', 'pdfs', 'covers'], 'readwrite', tx => {
   tx.objectStore('books').add(book); tx.objectStore('pdfs').add(pdf, book.id);
+  tx.objectStore('covers').put(queuedCover(book));
 });
-export const removeBook = (id: string) => transaction<void>(['books', 'pdfs', 'extractions', 'extractedPages', 'conversations'], 'readwrite', tx => {
+export const removeBook = (id: string) => transaction<void>(['books', 'pdfs', 'extractions', 'extractedPages', 'conversations', 'covers'], 'readwrite', tx => {
   tx.objectStore('books').delete(id); tx.objectStore('pdfs').delete(id); tx.objectStore('extractions').delete(id);
   tx.objectStore('conversations').delete(id);
+  tx.objectStore('covers').delete(id);
   deleteExtractedPages(tx, id);
 }).then(() => notifyCompanion());
 export const saveView = (id: string, V: View) => transaction<Book>(['books'], 'readwrite', (tx, done) => {
@@ -115,7 +119,7 @@ function deleteExtractedPages(tx: IDBTransaction, id: string) {
 
 export type ExtractionMode = 'resume' | 'retry' | 'regenerate';
 export const beginExtraction = (book: Book, pdfjsVersion: string, mode: ExtractionMode) =>
-  transaction<ExtractionManifest | undefined>(['books', 'extractions', 'extractedPages', 'conversations'], 'readwrite', (tx, done) => {
+  transaction<ExtractionManifest | undefined>(['books', 'extractions', 'extractedPages', 'conversations', 'covers'], 'readwrite', (tx, done) => {
     const books = tx.objectStore('books'), manifests = tx.objectStore('extractions');
     const request = books.get(book.id);
     request.onsuccess = () => {
@@ -134,6 +138,11 @@ export const beginExtraction = (book: Book, pdfjsVersion: string, mode: Extracti
         } else {
           deleteExtractedPages(tx, book.id);
           tx.objectStore('conversations').delete(book.id);
+          const cover = tx.objectStore('covers').get(book.id);
+          cover.onsuccess = () => {
+            const previousCover: CoverRecord | undefined = cover.result;
+            if (previousCover?.generationId && previousCover.status !== 'cancelled') tx.objectStore('covers').put(queuedCover(book));
+          };
           // Partial offsets cannot survive a generation replacement. Fail closed.
           if (existing.reading.K.offset > 0) books.put({ ...existing, reading: { ...existing.reading,
             K: { pdf_page_index: existing.reading.K.pdf_page_index, offset: 0 },
@@ -282,4 +291,87 @@ export function clearConversation(book: Book) {
       tx.objectStore('conversations').put({ documentId: book.id, instanceId: book.instanceId, epoch: crypto.randomUUID(), turns: [] }); done();
     };
   }).then(() => notifyCompanion());
+}
+
+// Cover-only whole-book store. Deliberately separate from K-gated chat/memory.
+function queuedCover(book: Pick<Book, 'id' | 'instanceId'>): CoverRecord {
+  return { documentId: book.id, instanceId: book.instanceId, jobId: crypto.randomUUID(), status: 'queued', updatedAt: Date.now() };
+}
+export function listCovers() {
+  return transaction<CoverRecord[]>(['books', 'covers', 'extractions'], 'readonly', (tx, done) => {
+    const books = tx.objectStore('books').getAll();
+    books.onsuccess = () => {
+      const manifests = tx.objectStore('extractions').getAll();
+      manifests.onsuccess = () => {
+        const request = tx.objectStore('covers').getAll();
+        request.onsuccess = () => done((request.result as CoverRecord[]).filter(c => books.result.some(b => b.id === c.documentId && b.instanceId === c.instanceId) &&
+          (c.status !== 'ready' || manifests.result.some(m => m.documentId === c.documentId && m.bookInstanceId === c.instanceId && m.generationId === c.generationId))));
+      };
+    };
+  });
+}
+export function requestCover(book: Book, cancel = false) {
+  return transaction<void>(['books', 'covers'], 'readwrite', (tx, done) => {
+    const req = tx.objectStore('books').get(book.id);
+    req.onsuccess = () => {
+      if (req.result?.instanceId !== book.instanceId) { done(); return; }
+      const current = tx.objectStore('covers').get(book.id);
+      current.onsuccess = () => {
+        if (!cancel && ['working', 'queued'].includes(current.result?.status)) { done(); return; }
+        tx.objectStore('covers').put({ ...queuedCover(book), status: cancel ? 'cancelled' : 'queued' }); done();
+      };
+    };
+  }).then(() => notifyCompanion());
+}
+export function claimCover(book: Book, jobId: string) {
+  return transaction<CoverRecord | undefined>(['books', 'covers'], 'readwrite', (tx, done) => {
+    const req = tx.objectStore('books').get(book.id);
+    req.onsuccess = () => {
+      if (req.result?.instanceId !== book.instanceId) { done(undefined); return; }
+      const lookup = tx.objectStore('covers').get(book.id);
+      lookup.onsuccess = () => {
+        const c: CoverRecord | undefined = lookup.result;
+        if (!c || c.jobId !== jobId || (c.status !== 'queued' && !(c.status === 'working' && (c.leaseUntil ?? 0) < Date.now()))) { done(undefined); return; }
+        const next: CoverRecord = { ...queuedCover(book), status: 'working', leaseUntil: Date.now() + 120_000 };
+        tx.objectStore('covers').put(next); done(next);
+      };
+    };
+  }).then(value => { if (value) notifyCompanion(); return value; });
+}
+export function updateCover(book: Book, jobId: string, patch: Partial<Pick<CoverRecord, 'generationId' | 'status' | 'image' | 'brief' | 'coverage' | 'error'>>) {
+  return transaction<boolean>(['books', 'covers', 'extractions'], 'readwrite', (tx, done) => {
+    const req = tx.objectStore('books').get(book.id);
+    req.onsuccess = () => {
+      if (req.result?.instanceId !== book.instanceId) { done(false); return; }
+      const lookup = tx.objectStore('covers').get(book.id);
+      lookup.onsuccess = () => {
+        const c: CoverRecord | undefined = lookup.result;
+        if (!c || c.jobId !== jobId || c.status !== 'working') { done(false); return; }
+        const manifest = tx.objectStore('extractions').get(book.id);
+        manifest.onsuccess = () => {
+          const generationId = patch.generationId ?? c.generationId;
+          if (generationId && (manifest.result?.generationId !== generationId || manifest.result?.bookInstanceId !== book.instanceId)) { done(false); return; }
+          tx.objectStore('covers').put({ ...c, ...patch, updatedAt: Date.now(), leaseUntil: Date.now() + 120_000 }); done(true);
+        };
+      };
+    };
+  }).then(value => { if (value && Object.keys(patch).length) notifyCompanion(); return value; });
+}
+export function getCoverPages(identity: CoverIdentity) {
+  return transaction<ExtractedPage[] | undefined>(['books', 'covers', 'extractions', 'extractedPages'], 'readonly', (tx, done) => {
+    const book = tx.objectStore('books').get(identity.documentId);
+    book.onsuccess = () => {
+      if (book.result?.instanceId !== identity.instanceId) { done(undefined); return; }
+      const manifest = tx.objectStore('extractions').get(identity.documentId);
+      manifest.onsuccess = () => {
+        if (manifest.result?.generationId !== identity.generationId || manifest.result?.bookInstanceId !== identity.instanceId) { done(undefined); return; }
+        const cover = tx.objectStore('covers').get(identity.documentId);
+        cover.onsuccess = () => {
+          if (!cover.result || cover.result.status !== 'working' || !coverMatches(cover.result, identity)) { done(undefined); return; }
+          const pages = tx.objectStore('extractedPages').getAll(IDBKeyRange.bound([identity.documentId, identity.generationId, 0], [identity.documentId, identity.generationId, 999]));
+          pages.onsuccess = () => done(pages.result);
+        };
+      };
+    };
+  });
 }

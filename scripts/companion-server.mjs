@@ -5,14 +5,16 @@ import { randomUUID } from 'node:crypto';
 import { loadCompanion } from './load-companion.mjs';
 import { createDebugLog, DEBUG_ID, UI_DEBUG_EVENTS } from './companion-debug.mjs';
 import { createUsageLog } from './companion-usage.mjs';
+import { createCoverProvider, CoverError } from './cover-provider.mjs';
+import { createCoverDebugLog } from './cover-debug.mjs';
 
 const MAX_BODY = 100_000;
 export const NVIDIA_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
-async function readJson(request) {
+async function readJson(request, maxBody = MAX_BODY) {
   const chunks = []; let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > MAX_BODY) throw new Error('too-large');
+    if (size > maxBody) throw new Error('too-large');
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -69,9 +71,13 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
   if (config.proxy) {
     try { const proxy = new URL(config.proxy); proxySecrets.push(config.proxy, decodeURIComponent(proxy.username), decodeURIComponent(proxy.password)); } catch { /* Never log invalid proxy text. */ }
   }
-  const debug = await createDebugLog({ enabled: config.debug === true, directory: dependencies.debugDirectory, secrets: [config.key, ...proxySecrets, ...(config.debugSecrets || [])] });
+  const debug = await createDebugLog({ enabled: config.debug === true, directory: dependencies.debugDirectory, secrets: [config.key, config.imageKey, ...proxySecrets, ...(config.debugSecrets || [])] });
   const usage = await createUsageLog({ directory: dependencies.usageDirectory });
+  const coverDebug = await createCoverDebugLog({ directory: dependencies.coverDebugDirectory });
+  const covers = await createCoverProvider({ ...config, provider: providerName }, dependencies, usage, dispatcher, coverDebug);
   const origins = new Set(['http://127.0.0.1:5173', 'http://localhost:5173', 'http://127.0.0.1:4173', 'http://localhost:4173']);
+  const coverClientEvents = new Set(['client.image_decoded', 'client.cover_saved', 'client.cover_rendered', 'client.cover_failed']);
+  const coverErrors = new Set(['coverSetup', 'coverNoText', 'coverInvalid', 'coverUnavailable', 'coverInterrupted', 'chatRateLimit', 'chatCredentials', 'chatGatewayDenied', 'chatProviderDenied', 'chatModelUnavailable', 'chatBusy', 'chatTimeout']);
   let busy = false;
   const provider = dependencies.provider || (async (messages, signal, traceId, attemptId, attempt) => {
     const remote = providerName !== 'ollama';
@@ -123,8 +129,8 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     };
     // Host checking blocks DNS rebinding; Origin + JSON blocks cross-site POSTs.
     if (!/^((127\.0\.0\.1)|(localhost)):\d+$/.test(req.headers.host || '')) return send(403, { error: 'chatUnavailable' });
-    if (req.url === '/api/companion/status' && req.method === 'GET') return send(200, { service: 'taleaura-companion', configured, provider: providerName, ...(debug.requested ? { debugLog: debug.status() } : {}) });
-    if (!['/api/companion/ask', '/api/companion/debug'].includes(req.url) || req.method !== 'POST') return send(404, { error: 'chatUnavailable' });
+    if (req.url === '/api/companion/status' && req.method === 'GET') return send(200, { service: 'taleaura-companion', configured, provider: providerName, coversConfigured: covers.configured, ...(debug.requested ? { debugLog: debug.status() } : {}) });
+    if (!['/api/companion/ask', '/api/companion/debug', '/api/companion/cover', '/api/companion/cover-debug'].includes(req.url) || req.method !== 'POST') return send(404, { error: 'chatUnavailable' });
     if (!origins.has(req.headers.origin) || req.headers['content-type'] !== 'application/json') return send(403, { error: 'chatUnavailable' });
     if (req.url === '/api/companion/debug') {
       if (!debug.requested) return send(404, { error: 'chatUnavailable' });
@@ -135,17 +141,40 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
         return send(debug.status() === 'enabled' ? 200 : 503, { saved: debug.status() === 'enabled' });
       } catch { return send(400, { error: 'chatInvalidRequest' }); }
     }
-    if (!configured) return send(503, { error: 'chatSetup' });
+    if (req.url === '/api/companion/cover-debug') {
+      try {
+        const report = await readJson(req, 4_000);
+        if (!report || typeof report.traceId !== 'string' || !DEBUG_ID.test(report.traceId) || !coverClientEvents.has(report.event) || !report.data || typeof report.data !== 'object') return send(400, { error: 'chatInvalidRequest' });
+        const { mime, width, height, error } = report.data;
+        if (report.event === 'client.cover_failed') {
+          if (!coverErrors.has(error) || Object.keys(report.data).some(key => key !== 'error')) return send(400, { error: 'chatInvalidRequest' });
+        } else if (!['image/png', 'image/jpeg'].includes(mime) || width !== 1024 || height !== 1024 || Object.keys(report.data).some(key => !['mime', 'width', 'height'].includes(key))) return send(400, { error: 'chatInvalidRequest' });
+        await coverDebug.write(report.traceId, report.event, report.data);
+        return send(coverDebug.status() === 'enabled' ? 200 : 503, { saved: coverDebug.status() === 'enabled' });
+      } catch { return send(400, { error: 'chatInvalidRequest' }); }
+    }
+    const isCover = req.url === '/api/companion/cover';
+    if (isCover ? !covers.configured : !configured) return send(503, { error: isCover ? 'coverSetup' : 'chatSetup' });
     if (busy) return send(429, { error: 'chatBusy' });
     busy = true;
     const clientId = req.headers['x-taleaura-debug-id'];
     const traceId = typeof clientId === 'string' && DEBUG_ID.test(clientId) ? clientId : randomUUID();
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 90_000);
+    const timeout = setTimeout(() => controller.abort(), isCover ? 180_000 : 90_000);
     const disconnected = () => { if (!res.writableEnded) controller.abort(); };
     res.on('close', disconnected);
     let attempt = 0, attemptId;
     try {
+      if (isCover) {
+        // Full-book cover data stays out of companion debug/history/memory.
+        const input = await readJson(req, 400_000);
+        const coverId = req.headers['x-taleaura-cover-trace'];
+        const coverTrace = typeof coverId === 'string' && DEBUG_ID.test(coverId) ? coverId : traceId;
+        await coverDebug.write(coverTrace, 'job.started', { model: 'nvidia/nemotron-3.5-super-vl-120b-a12b', imageModel: 'black-forest-labs/flux.1-schnell', coverage: input?.coverage });
+        const result = await covers.run(input, controller.signal, coverTrace);
+        if (!controller.signal.aborted) send(200, result);
+        return;
+      }
       const input = await readJson(req);
       await debug.write(traceId, 'relay.request', { provider: providerName, input });
       const request = service.validateRequest(input);
@@ -171,6 +200,13 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
       await debug.write(traceId, 'relay.response', { status: 200, identity: request.identity, answer });
       send(200, { identity: request.identity, answer });
     } catch (error) {
+      if (isCover) {
+        const key = controller.signal.aborted ? 'chatTimeout' : error instanceof CoverError ? error.key : 'coverUnavailable';
+        const coverId = req.headers['x-taleaura-cover-trace'];
+        const coverTrace = typeof coverId === 'string' && DEBUG_ID.test(coverId) ? coverId : traceId;
+        await coverDebug.write(coverTrace, 'job.failed', { error: key });
+        send(key === 'coverInvalid' ? 400 : 502, { error: key }); return;
+      }
       if (attemptId) await usage.finish(attemptId, { validation: error instanceof service.CompanionError && error.key === 'chatInvalidAnswer' ? `rejected_${error.reason || 'schema'}` : 'not_validated' });
       if (error instanceof service.CompanionError && error.key === 'chatInvalidAnswer') console.warn(`[companion] ${providerName}: answer rejected (${error.reason || 'schema'})`);
       const key = error instanceof service.CompanionError && ['chatInvalidAnswer', 'chatInvalidRequest', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatGatewayDenied', 'chatModelUnavailable'].includes(error.key) ? error.key : controller.signal.aborted ? 'chatTimeout' : 'chatUnavailable';
@@ -178,7 +214,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
       send(key === 'chatInvalidRequest' ? 400 : 502, { error: key, ...(key === 'chatInvalidAnswer' ? { reason: error.reason || 'schema' } : {}) });
     } finally { clearTimeout(timeout); res.off('close', disconnected); busy = false; }
   });
-  server.once('close', () => { void dispatcher?.destroy().catch(() => {}); void debug.flush(); void usage.flush(); });
+  server.once('close', () => { void dispatcher?.destroy().catch(() => {}); void debug.flush(); void usage.flush(); void coverDebug.flush(); });
   return server;
 }
 
@@ -187,6 +223,7 @@ export async function createConfiguredCompanionServer() {
   // Explicit selection wins; preserve older provider-specific configurations.
   const provider = process.env.TALEAURA_AI_PROVIDER || (process.env.TALEAURA_NVIDIA_API_KEY || process.env.NVIDIA_API_KEY ? 'nvidia' : process.env.TALEAURA_OLLAMA_MODEL ? 'ollama' : process.env.TALEAURA_OPENROUTER_API_KEY ? 'openrouter' : 'nvidia');
   return createCompanionServer({ provider, url: process.env.TALEAURA_OLLAMA_URL, proxy: process.env.TALEAURA_HTTPS_PROXY, debug: process.env.TALEAURA_DEBUG_LOG === '1',
+    imageKey: process.env.TALEAURA_NVIDIA_IMAGE_API_KEY,
     debugSecrets: [process.env.TALEAURA_NVIDIA_API_KEY, process.env.NVIDIA_API_KEY, process.env.TALEAURA_OPENROUTER_API_KEY, process.env.TALEAURA_OLLAMA_API_KEY],
     model: provider === 'nvidia' ? process.env.TALEAURA_NVIDIA_MODEL : provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_MODEL : process.env.TALEAURA_OLLAMA_MODEL,
     key: provider === 'nvidia' ? process.env.TALEAURA_NVIDIA_API_KEY || process.env.NVIDIA_API_KEY : provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_API_KEY : process.env.TALEAURA_OLLAMA_API_KEY });

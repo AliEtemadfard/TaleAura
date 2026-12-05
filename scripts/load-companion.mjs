@@ -9,3 +9,9 @@ export async function loadCompanion() {
   const companion = await transformWithEsbuild(await readFile(new URL('companion.ts', source), 'utf8'), 'companion.ts', { loader: 'ts', target: 'es2022' });
   return import(uri(companion.code.replace(/from ["']\.\/extraction["']/g, `from "${uri(extraction.code)}"`)));
 }
+
+export async function loadCover() {
+  const source = await readFile(new URL('../apps/web/src/cover.ts', import.meta.url), 'utf8');
+  const result = await transformWithEsbuild(source, 'cover.ts', { loader: 'ts', target: 'es2022' });
+  return import(`data:text/javascript;base64,${Buffer.from(result.code).toString('base64')}`);
+}

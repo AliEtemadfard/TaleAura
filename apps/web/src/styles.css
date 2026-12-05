@@ -375,6 +375,16 @@ summary::-webkit-details-marker { display: none; }
   .notice,.offline-banner { margin-inline: 12px; font-size: .75rem; }
 }
 @media (hover: none) { .book-remove { opacity: 1; } }
+.cover-generated { color: #fff; background: #24372c; justify-content: space-between; }
+.cover-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; }
+.cover-generated::after { inset: 0; width: 100%; background: linear-gradient(180deg,#07150d75,transparent 30%,transparent 50%,#07150de8); }
+.cover-generated::before { z-index: 1; }
+.cover-generated .cover-format, .cover-generated .cover-title, .cover-generated .cover-rule { position: relative; z-index: 2; text-shadow: 0 1px 5px #000; }
+.cover-generated .cover-title { margin-block-start: auto; padding-block-start: 60%; }
+.cover-controls { margin-top: 10px; font-size: .75rem; line-height: 1.8; color: var(--muted-ink); overflow-wrap: anywhere; }
+.cover-controls p { margin-block: 6px; }
+.cover-controls summary { cursor: pointer; }
+.cover-controls .text-button { font-size: inherit; margin-inline-end: 8px; min-height: 36px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
   button:not(:disabled):active { transform: none; }

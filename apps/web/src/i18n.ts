@@ -1,4 +1,13 @@
 export const en = {
+  coverCreate: 'Create AI cover', coverRegenerate: 'Create a new cover', coverWorking: 'Preparing book summary and cover…',
+  coverGenerated: 'AI-generated cover', coverSpoiler: 'This cover uses material from the whole book and may suggest later events.',
+  coverPrivacy: 'New PDFs automatically get an AI cover. Bounded excerpts from across the whole book are shared with NVIDIA for a synopsis and mood; the resulting art brief is shared with its image model. The PDF stays local. Covers may suggest later events. Reading confirmation is unchanged.',
+  coverCoverage: 'Cover context: excerpts from {supplied} of {total} PDF pages.', coverSampled: 'Long text was sampled; this is not a complete-book summary.',
+  coverSetup: 'Cover generation needs the NVIDIA image key and the updated local relay. Restart your npm session after configuration.',
+  coverNoText: 'No usable book text was found for a cover. Open the book and inspect or retry text extraction.',
+  coverInvalid: 'The cover brief or image could not be validated. You can try creating it again.',
+  coverUnavailable: 'The cover could not be created. Reading is available; try again when the service is ready.',
+  coverInterrupted: 'Cover creation was interrupted. It will not be replayed automatically; you can request it again.',
   appTitle: 'My library · TaleAura', brand: 'TaleAura', readingRoom: 'A personal reading room',
   librarySearch: 'Find a book…', noBooksFound: 'No books match your search.', clearSearch: 'Clear search',
   recentlyOpened: 'Your next few pages', allBooks: 'All books', recentlyAdded: 'Recently added', sortBooks: 'Sort books', sortTitle: 'Title',
@@ -112,6 +121,15 @@ export type Language = 'fa' | 'en';
 export type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
 
 const fa: Record<MessageKey, string> = {
+  coverCreate: 'ساخت جلد با هوش مصنوعی', coverRegenerate: 'ساخت جلد تازه', coverWorking: 'در حال آماده‌سازی خلاصه و جلد کتاب…',
+  coverGenerated: 'جلد ساخته‌شده با هوش مصنوعی', coverSpoiler: 'این جلد از محتوای کل کتاب استفاده می‌کند و ممکن است به اتفاقات بعدی اشاره کند.',
+  coverPrivacy: 'برای PDFهای تازه، جلد به‌صورت خودکار ساخته می‌شود. بخش‌های محدودی از سراسر کتاب برای خلاصه و حال‌وهوا به NVIDIA فرستاده می‌شود و طرح حاصل به مدل تصویر داده می‌شود. خود PDF محلی می‌ماند. جلد ممکن است سرنخ داستان بدهد؛ تأیید مطالعه تغییر نمی‌کند.',
+  coverCoverage: 'متنِ مبنای جلد: بخش‌هایی از {supplied} صفحه از {total} صفحهٔ PDF.', coverSampled: 'متن بلند نمونه‌برداری شده است؛ این خلاصهٔ کامل کتاب نیست.',
+  coverSetup: 'ساخت جلد به کلید تصویر NVIDIA و نسخهٔ تازهٔ رابط محلی نیاز دارد. پس از تنظیم، نشست npm خود را دوباره راه‌اندازی کنید.',
+  coverNoText: 'متن قابل‌استفاده‌ای برای جلد پیدا نشد. کتاب را باز کنید و استخراج متن را بررسی یا دوباره اجرا کنید.',
+  coverInvalid: 'طرح یا تصویر جلد قابل تأیید نبود. می‌توانید دوباره درخواست ساخت بدهید.',
+  coverUnavailable: 'ساخت جلد انجام نشد. مطالعه در دسترس است؛ پس از آماده‌شدن سرویس دوباره تلاش کنید.',
+  coverInterrupted: 'ساخت جلد قطع شد و خودکار تکرار نمی‌شود؛ می‌توانید دوباره درخواست بدهید.',
   appTitle: 'کتابخانهٔ من · TaleAura', brand: 'TaleAura', readingRoom: 'گوشه‌ای برای خواندن',
   librarySearch: 'کدام کتاب را می‌خواهید؟', noBooksFound: 'کتابی با این نام پیدا نشد.', clearSearch: 'پاک کردن جست‌وجو',
   recentlyOpened: 'ادامهٔ قصه منتظر شماست', allBooks: 'همهٔ کتاب‌ها', recentlyAdded: 'تازه‌های کتابخانه', sortBooks: 'مرتب‌سازی کتاب‌ها', sortTitle: 'نام کتاب',

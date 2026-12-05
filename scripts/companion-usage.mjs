@@ -28,6 +28,8 @@ export async function createUsageLog({ directory } = {}) {
       reportedCostUsd: Number(calls.reduce((sum, c) => sum + (c.cost.usd ?? 0), 0).toFixed(12)),
       unknownCostAttempts: calls.filter(c => c.cost.usd === null).length,
       missingUsageAttempts: calls.filter(c => c.usage.inputTokens === null || c.usage.outputTokens === null).length,
+      imagesRequested: calls.filter(c => c.purpose === 'cover_image').length,
+      imagesGeneratedReported: calls.reduce((sum, c) => sum + (c.imagesGenerated ?? 0), 0),
     };
     // Keep the last complete JSON readable even if writing is interrupted.
     const temporary = path + '.tmp';
@@ -52,10 +54,10 @@ export async function createUsageLog({ directory } = {}) {
   } catch { fail(); }
   return {
     status: () => state,
-    async start({ traceId, attempt, provider, model }) {
+    async start({ traceId, attempt, provider, model, purpose }) {
       const id = randomUUID();
       await mutate(() => ledger.calls.push({ id, timestamp: new Date().toISOString(), traceId, attempt,
-        purpose: attempt === 1 ? 'answer' : 'overlap_repair', provider, model,
+        purpose: purpose || (attempt === 1 ? 'answer' : 'overlap_repair'), provider, model,
         transport: 'pending', httpStatus: null, validation: 'pending',
         usage: { inputTokens: null, outputTokens: null, totalTokens: null },
         cost: { usd: null, status: 'not_reported' },
@@ -76,11 +78,12 @@ export async function createUsageLog({ directory } = {}) {
         call.cost = { usd, status: usd === null ? 'not_reported' : 'provider_reported' };
       });
     },
-    finish(id, { transport, validation } = {}) {
+    finish(id, { transport, validation, imagesGenerated } = {}) {
       return mutate(() => {
         const call = ledger.calls.find(c => c.id === id); if (!call) return;
         if (transport && call.transport === 'pending') call.transport = transport;
         if (validation) call.validation = validation;
+        if (imagesGenerated === 1 && call.purpose === 'cover_image') call.imagesGenerated = 1;
       });
     },
     flush: () => queue,

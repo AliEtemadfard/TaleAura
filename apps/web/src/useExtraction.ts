@@ -13,7 +13,7 @@ function yieldToReading(signal: AbortSignal, delay = 40) {
   });
 }
 
-async function extractIncrementally(pdf: PDFDocumentProxy, book: Book, mode: ExtractionMode, signal: AbortSignal,
+export async function extractIncrementally(pdf: PDFDocumentProxy, book: Book, mode: ExtractionMode, signal: AbortSignal,
   preferredPage: () => number, changed: (manifest: ExtractionManifest) => void) {
   await yieldToReading(signal, 120);
   if (signal.aborted) return;
