@@ -23,6 +23,12 @@ The relay adds one runtime dependency, pinned Undici 6, for proxy support on the
 
 The [PDF.js API reference](https://mozilla.github.io/pdf.js/api/draft/api.js.html) is the primary library reference. The implementation uses page text content, item transforms and optional document page labels. That API does not establish correct reading order for every Persian PDF.
 
+## Reading workspace presentation (implemented, 2026-12-05)
+
+`App.tsx` adds local library search/sort, neutral deterministic covers and a last-opened continuation card. `Reader.tsx` owns only ephemeral text/companion open state, preserving the same book-keyed reader across language changes. The companion and extraction components remain mounted when their sections are hidden, so toggling panels cannot reset drafts, abort extraction or change K/F. The existing identity/cancellation/subscription gates continue to run even while the companion is hidden. Render-debug events are reported only when the companion is open.
+
+The original PDF renderer still uses PDF.js; fit-width is capped at 900 CSS pixels for a comfortable centered page. The canvas aspect ratio, backing-pixel cap and raw extraction/source maps are unchanged. `Icons.tsx` provides local decorative SVG UI icons. CSS controls the adjacent/stacked layout and respects reduced motion. No remote asset request, framework, dependency or IndexedDB migration is added. Companion stopping uses the existing AbortController; open/close and source-passage actions add no inference calls. Actual browser focus/scroll/layout and persistence remain **NOT TESTED**; see [design](design.md#reader-first-redesign-implemented-2026-12-05).
+
 ## Local data flow
 
 1. Import validates a PDF and hashes its exact bytes. Metadata and the original blob are stored atomically, with a unique book `instanceId`. Existing duplicate PDFs retain their saved position.

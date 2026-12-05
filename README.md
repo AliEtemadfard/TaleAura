@@ -6,6 +6,12 @@ Source: [AliEtemadfard/TaleAura](https://github.com/AliEtemadfard/TaleAura), bra
 
 **Status: Phase 3 implemented (2026-12-02).** **Verified:** production build, original Phase 2 extraction fixture and focused synthetic companion/provider-boundary checks. **NOT TESTED:** live-model quality, browser UI/RTL/LTR/citation navigation, IndexedDB migration/persistence and cross-tab races. Computer Use is prohibited. One explicitly authorized NVIDIA live smoke passed using synthetic text; no paid upgrade or deployment was performed.
 
+## Reading workspace
+
+**Implemented UI redesign (2026-12-05):** a quiet cover-grid library with search/sorting and a continue-reading card; compact original-PDF navigation; and a companion that opens from the spark button beside the page controls. On wide screens it sits beside the book; on smaller screens it opens below it. The text icon opens source inspection. Reading-range settings and privacy/memory details appear on demand, with the selected service and excerpt-sharing disclosure visible in the companion. Ctrl/Command+Enter sends, ordinary Enter adds a newline, and Stop cancels a pending answer. Book covers are neutral interface decoration, not publisher artwork or generated story images. [Design and limits](docs/design.md#reader-first-redesign-implemented-2026-12-05).
+
+**Verified:** production build, original extraction fixture and synthetic companion/provider checks. **NOT TESTED:** actual browser appearance, interactions, focus, RTL/LTR, responsive layout and browser storage. The existing manually started npm session is left running for the user to restart if needed.
+
 ## Run locally
 
 Use Node.js **20.18 or newer** and npm, from this repository root:

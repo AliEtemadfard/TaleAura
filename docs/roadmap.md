@@ -92,6 +92,12 @@ Common contracts: [product](product.md), [design](design.md), [architecture](arc
 
 **Phase 3 amendment, implemented 2026-12-05:** the revised user policy replaces strict quote validation with whole-answer overlap and a viewed-page ceiling within K. Synthetic checks cover flexible multi-source answers, paraphrases, unrelated/generic rejection, weak translated-name hints, conservative memory, rewind/history/delivery gates, original evidence and two bounded relevance repairs. The metadata-only `.local/companion-usage.json` retains all attempts/reported costs, including unknown amounts, independently of debugging. The local browser can recheck its complete available eligible prefix; remote context remains bounded. Browser behavior, live revised-model quality, semantic truth and large-prefix responsiveness remain NOT TESTED. These are Phase 3 changes, with no paid fallback or Phase 4 subsystem. See [policy](../README.md#response-overlap-and-page-ceiling) and [usage](../README.md#local-llm-usage-and-cost).
 
+## Phase 3 UI refinement (implemented, 2026-12-05)
+
+**Confirmed:** redesign the library/reading experience and make the companion available on demand, with explanations shown when useful. **Implemented design choices:** neutral decorative book covers, continuation/search/sort, a quiet original-page workspace, compact navigation/display controls, a collapsible companion rail (stacked on smaller screens), contextual range/privacy/memory guidance, source-passage opening, request stopping and Ctrl/Command+Enter submission. The original PDF, explicit K boundary, selected provider and per-book persistence contracts remain. No Phase 4/media feature is added.
+
+**Verified:** production build/type checking, authorized extraction fixture and synthetic companion/provider-boundary checks. Browser visual quality, focus/scroll/keyboard/touch interaction, RTL/LTR, responsiveness and IndexedDB remain **NOT TESTED**. No live model call, dependency or deployment. See [design](design.md#reader-first-redesign-implemented-2026-12-05).
+
 ## Phase 4 — Progressive character and story memory
 
 **Dependencies:** Phase 3 grounded companion, authorized evidence envelopes and shared invalidation; Phase 2 reliable sources.

@@ -1,12 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Icon } from './Icons';
 import { translator, type Language, type MessageKey } from './i18n';
 import { addBook, getBook, getLanguage, listBooks, removeBook, saveLanguage, saveView, type Book, type View } from './storage';
 
 const Reader = lazy(() => import('./Reader'));
 type Notice = { key: MessageKey; error?: boolean };
 
-export function BookIcon({ large = false }: { large?: boolean }) {
-  return <svg width={large ? 52 : 28} height={large ? 52 : 28} viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M16 8c-4-3-8-3-12-2v20c4-1 8-1 12 2m0-20c4-3 8-3 12-2v20c-4-1-8-1-12 2m0-20v20" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"/><path d="M8 11c2-.2 3 0 5 1m6 0c2-1 3-1.2 5-1" stroke="currentColor" strokeWidth="1.2"/></svg>;
+function BookCover({ book, small = false }: { book: Book; small?: boolean }) {
+  const tone = [...book.id.slice(0, 12)].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 5;
+  return <div className={`book-cover cover-tone-${tone} ${small ? 'cover-small' : ''}`} aria-hidden="true">
+    <span className="cover-format">PDF <span>·</span> TaleAura</span>
+    <div className="cover-ornament"><span /><Icon name="book" size={34} /><span /></div>
+    <bdi dir="auto" className="cover-title">{book.title}</bdi><span className="cover-rule" />
+  </div>;
 }
 
 function Modal({ titleId, close, children }: { titleId: string; close: () => void; children: ReactNode }) {
@@ -22,6 +28,8 @@ export default function App() {
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState('recent');
   const [settings, setSettings] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Book | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -95,32 +103,45 @@ export default function App() {
     finally { setRemoving(false); }
   }
 
+  const resumeBook = [...books].filter(book => book.lastOpenedAt).sort((a, b) => b.lastOpenedAt! - a.lastOpenedAt!)[0];
+  const filteredBooks = books.filter(book => `${book.title} ${book.filename}`.normalize('NFKC').toLocaleLowerCase(language).includes(query.trim().normalize('NFKC').toLocaleLowerCase(language)))
+    .sort((a, b) => sort === 'title' ? a.title.localeCompare(b.title, language) : b.importedAt - a.importedAt);
+  function openBook(id: string) { setNotice(null); setActiveId(id); }
   const languageSelect = <select aria-label={t('language')} value={language} onChange={event => void changeLanguage(event.target.value)} className="language-select"><option value="fa" lang="fa">فارسی</option><option value="en" lang="en">English</option></select>;
 
   return <>
     <a className="skip-link" href="#main">{t('skipContent')}</a>
-    <header className="site-header">
-      <a className="brand" href="#" aria-label={t('library')} onClick={event => { event.preventDefault(); setActiveId(null); }}><span className="brand-mark"><BookIcon /></span><span dir="ltr">{t('brand')}</span></a>
+    <header className={`site-header ${activeBook ? 'header-reading' : ''}`}>
+      <a className="brand" href="#" aria-label={t('library')} onClick={event => { event.preventDefault(); setActiveId(null); }}><span className="brand-mark"><Icon name="book" size={25} /></span><span dir="ltr">{t('brand')}<span className="brand-dot">.</span></span></a>
       <span className="header-caption">{t('readingRoom')}</span>
-      <div className="header-actions">{languageSelect}<button className="quiet-button" onClick={() => setSettings(true)}>{t('settings')}</button></div>
+      <div className="header-actions">{languageSelect}<button className="icon-button" title={t('settings')} aria-label={t('settings')} onClick={() => setSettings(true)}><Icon name="settings" /></button></div>
     </header>
     {offline && <div className="offline-banner" role="status">{t('offline')}</div>}
-    {notice && <div className={`notice ${notice.error ? 'notice-error' : ''}`} role={notice.error ? 'alert' : 'status'}><span>{t(notice.key)}</span><button className="icon-button" aria-label={t('dismiss')} onClick={() => setNotice(null)}>×</button></div>}
+    {notice && <div className={`notice ${notice.error ? 'notice-error' : ''}`} role={notice.error ? 'alert' : 'status'}><span>{t(notice.key)}</span><button className="icon-button" aria-label={t('dismiss')} onClick={() => setNotice(null)}><Icon name="close" /></button></div>}
     <input ref={picker} type="file" accept=".pdf,application/pdf" hidden onChange={event => void importFile(event.target.files?.[0])} />
     {activeBook ? <Suspense fallback={<main id="main" className="reader-loading" role="status">{t('loadingBook')}</main>}><Reader key={activeBook.id} book={activeBook} language={language} onBack={() => setActiveId(null)} onView={commitView} /></Suspense> : <main id="main" className="library-main" tabIndex={-1}>
       <section className="library-intro" aria-labelledby="library-heading">
-        <div><p className="eyebrow">{t('library')}</p><h1 id="library-heading">{t('libraryHeading')}</h1><p className="intro-copy">{t('libraryIntro')}</p></div>
-        <div className="import-action"><button className="primary-button" disabled={importing || loading} onClick={() => picker.current?.click()}><span aria-hidden="true">＋</span>{t(importing ? 'importing' : 'addPdf')}</button><span className="small muted">{t('fileHint')}</span></div>
+        <div><p className="eyebrow"><span className="tiny-line" />{t('library')}</p><h1 id="library-heading">{t('libraryHeading')}</h1></div>
+        <button className="primary-button add-book-button" title={t('fileHint')} disabled={importing || loading} onClick={() => picker.current?.click()}><Icon name="plus" />{t(importing ? 'importing' : 'addPdf')}</button>
       </section>
+      {resumeBook && !query && <section className="resume-card" aria-labelledby="resume-heading">
+        <div className="resume-copy"><span className="eyebrow">{t('recentlyOpened')}</span><h2 id="resume-heading"><bdi dir="auto">{resumeBook.title}</bdi></h2><p>{t('readingPosition', { page: number(resumeBook.reading.V.pdf_page_index + 1), total: number(resumeBook.pageCount) })}</p><button className="primary-button" onClick={() => openBook(resumeBook.id)}>{t('continueReading')}<Icon name={language === 'fa' ? 'left' : 'right'} size={18} /></button></div>
+        <div className="resume-art"><BookCover book={resumeBook} small /></div>
+      </section>}
       <section className="shelf-section" aria-labelledby="shelf-heading" aria-busy={loading || importing}>
-        <div className="section-heading"><h2 id="shelf-heading">{t('shelf')}</h2><span className="muted small">{t('bookCount', { count: number(books.length) })}</span></div>
-        {loading ? <div className="empty-library" role="status">{t('loadingLibrary')}</div> : books.length === 0 ? <div className="empty-library"><div className="empty-icon"><BookIcon large /></div><h3>{t('emptyTitle')}</h3><p>{t('emptyBody')}</p><button className="text-button" disabled={importing} onClick={() => picker.current?.click()}>{t('addPdf')}</button></div> : <div className="book-grid">{books.map(book => <article className="book-card" key={book.id}>
-          <div className="book-jacket" aria-hidden="true"><span>PDF</span><BookIcon large /><span className="jacket-line" /></div>
-          <div className="book-info"><div className="book-meta"><span>{t('originalPdf')}</span><span>{t('pages', { count: number(book.pageCount) })}</span></div><h3><bdi dir="auto">{book.title}</bdi></h3><p className="filename small"><bdi dir="auto">{book.filename}</bdi></p><p className="book-position small">{book.lastOpenedAt ? t('lastPosition', { page: number(book.reading.V.pdf_page_index + 1) }) : t('firstPage')}</p><div className="book-actions"><button className="primary-button" onClick={() => { setNotice(null); setActiveId(book.id); }}>{t(book.lastOpenedAt ? 'continueReading' : 'openBook')}</button><button className="quiet-button" aria-label={t('removeBook', { name: book.filename })} onClick={() => { setRemoveFailed(false); setDeleteTarget(book); }}>{t('remove')}</button></div></div>
-        </article>)}</div>}
+        <div className="shelf-toolbar"><div className="section-heading"><h2 id="shelf-heading">{t('allBooks')}</h2><span className="count-badge">{number(books.length)}</span></div>
+          {books.length > 0 && <div className="library-filters"><label className="search-box"><Icon name="search" size={18} /><input type="search" value={query} onChange={event => setQuery(event.target.value)} aria-label={t('librarySearch')} placeholder={t('librarySearch')} /></label><select aria-label={t('sortBooks')} value={sort} onChange={event => setSort(event.target.value)}><option value="recent">{t('recentlyAdded')}</option><option value="title">{t('sortTitle')}</option></select></div>}
+        </div>
+        {loading ? <div className="empty-library" role="status">{t('loadingLibrary')}</div> : books.length === 0 ? <div className="empty-library"><div className="empty-illustration" aria-hidden="true"><div /><Icon name="book" size={62} /><div /></div><h3>{t('emptyTitle')}</h3><button className="primary-button" disabled={importing} onClick={() => picker.current?.click()}><Icon name="plus" />{t('addPdf')}</button></div> : filteredBooks.length === 0 ? <div className="empty-library"><Icon name="search" size={36} /><p>{t('noBooksFound')}</p><button className="text-button" onClick={() => setQuery('')}>{t('clearSearch')}</button></div> : <div className="book-grid">{filteredBooks.map(book => {
+          const percent = book.lastOpenedAt ? Math.round((book.reading.V.pdf_page_index + 1) / book.pageCount * 100) : 0;
+          return <article className="book-card" key={book.id}>
+            <div className="cover-wrap"><button className="cover-button" aria-label={`${t(book.lastOpenedAt ? 'continueReading' : 'openBook')}: ${book.title}`} onClick={() => openBook(book.id)}><BookCover book={book} /></button><button className="book-remove icon-button" title={t('remove')} aria-label={t('removeBook', { name: book.filename })} onClick={() => { setRemoveFailed(false); setDeleteTarget(book); }}><Icon name="trash" size={17} /></button></div>
+            <div className="book-info"><h3><button className="book-title-button" onClick={() => openBook(book.id)}><bdi dir="auto">{book.title}</bdi></button></h3><div className="book-meta"><span>{t('pages', { count: number(book.pageCount) })}</span><span>{book.lastOpenedAt ? t('textPage', { page: number(book.reading.V.pdf_page_index + 1) }) : t('firstPage')}</span></div><div className="view-progress" role="meter" aria-label={t('viewProgress', { percent: number(percent) })} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percent}%` }} /></div></div>
+          </article>;
+        })}</div>}
         {importing && <p className="import-status" role="status">{t('importing')}</p>}
       </section>
-      <footer className="library-footer"><span className="local-badge"><span aria-hidden="true">◇</span>{t('localBadge')}</span><p>{t('localNotice')}</p></footer>
+      <footer className="library-footer"><span className="local-badge"><Icon name="check" size={16} />{t('localBadge')}</span><details className="library-help"><summary>{t('libraryHelp')}</summary><p>{t('importHelp')}</p><p>{t('localNotice')}</p></details></footer>
     </main>}
     {settings && <Modal titleId="settings-heading" close={() => setSettings(false)}><div className="modal-heading"><h2 id="settings-heading">{t('settingsHeading')}</h2><button className="icon-button" aria-label={t('close')} onClick={() => setSettings(false)}>×</button></div><label className="setting-row"><span>{t('language')}</span>{languageSelect}</label><p className="muted">{t('languageHint')}</p><hr /><h3>{t('storageHeading')}</h3><p className="muted">{t('localNotice')}</p><p className="muted">{t('settingsPdf')}</p><button className="primary-button" onClick={() => setSettings(false)}>{t('close')}</button></Modal>}
     {deleteTarget && <Modal titleId="remove-heading" close={() => { if (!removing) setDeleteTarget(null); }}><h2 id="remove-heading">{t('removeHeading')}</h2><p className="delete-filename"><bdi dir="auto">{deleteTarget.filename}</bdi></p><p className="muted">{t('removeBody')}</p>{removeFailed && <p className="error-text" role="alert">{t('storageError')}</p>}<div className="modal-actions"><button className="quiet-button" autoFocus disabled={removing} onClick={() => setDeleteTarget(null)}>{t('cancel')}</button><button className="danger-button" disabled={removing} onClick={() => void confirmRemove()}>{t(removing ? 'removing' : 'confirmRemove')}</button></div></Modal>}

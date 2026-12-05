@@ -1,3 +1,4 @@
+import { Icon } from './Icons';
 import { useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { sliceRaw } from './extraction';
@@ -6,16 +7,16 @@ import { translator, type Language } from './i18n';
 import type { Book } from './storage';
 import type { Selection } from './companion';
 
-export default function BookTextPanel({ pdf, book, pageIndex, language, showSource, askPassage }: {
-  pdf: PDFDocumentProxy | null; book: Book; pageIndex: number; language: Language; showSource: (pageIndex: number) => void; askPassage: (selection: Selection) => void;
+export default function BookTextPanel({ pdf, book, pageIndex, language, showSource, askPassage, open, close }: {
+  open: boolean; close: () => void; pdf: PDFDocumentProxy | null; book: Book; pageIndex: number; language: Language; showSource: (pageIndex: number) => void; askPassage: (selection: Selection) => void;
 }) {
   const [mode, setMode] = useState<'raw' | 'normalized'>('normalized');
   const { manifest, page, issue, restart } = useExtraction(pdf, book, pageIndex);
   const t = translator(language);
   const number = (value: number) => new Intl.NumberFormat(language).format(value);
   const failed = manifest?.failedPages.includes(pageIndex);
-  return <details className="book-text-panel">
-    <summary><span>{t('bookText')}</span><span className="small muted">{manifest ? t('textProgress', { count: number(manifest.completedPages.length), total: number(manifest.pageCount) }) : t('textPreparing')}</span></summary>
+  return <section id="book-text" className="book-text-panel" hidden={!open} aria-label={t('bookText')}>
+    <div className="text-panel-heading"><h2>{t('bookText')}</h2><button className="icon-button" aria-label={t('close')} onClick={close}><Icon name="close" size={18} /></button></div>
     <div className="text-panel-body">
       <p className="small muted" role="status">{t(issue ? issue : manifest?.status === 'complete' ? 'textComplete' : manifest?.status === 'failed' ? 'textFailed' : manifest?.status === 'paused' ? 'textPaused' : 'textProcessing')}</p>
       {manifest && <progress aria-label={t('textProgressLabel')} value={manifest.completedPages.length} max={manifest.pageCount} />}
@@ -36,7 +37,7 @@ export default function BookTextPanel({ pdf, book, pageIndex, language, showSour
         </article>) : <p className="muted">{t('noPageText')}</p> : <p className={failed ? 'error-text' : 'muted'}>{t(failed ? 'textPageFailed' : 'textPagePending')}</p>}
       </div>
       {page?.warnings.includes('non-horizontal') && <p className="small error-text">{t('textLayoutWarning')}</p>}
-      <p className="small muted text-panel-note">{t('textSourceNote')}</p>
+      <details className="context-help"><summary>{t('textHelp')}</summary><p className="small muted">{t('textSourceNote')}</p></details>
     </div>
-  </details>;
+  </section>;
 }

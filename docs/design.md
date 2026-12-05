@@ -2,6 +2,20 @@
 
 Status: **Phase 3 companion, explicit boundaries and Phase 2 text panel implemented; character/media surfaces remain proposed**. Reader/panel interactions, language switching, mobile layouts and accessibility remain **NOT TESTED** in-browser. Computer Use is prohibited. Confirmed scope is in [product](product.md).
 
+## Reader-first redesign (implemented, 2026-12-05)
+
+**Confirmed:** replace the plain, explanation-heavy UI with a quiet reading room and an on-demand companion. **Proposed design choices, implemented:** warm off-white surfaces, moss-green controls, restrained terracotta accents, five deterministic typographic cover treatments, and a compact spark avatar. Covers use only the existing filename-derived title and document hash; they are interface decoration, not original publisher covers or generated story imagery.
+
+The library has a last-opened-book continuation card, title/filename search, recent-import/title sorting and a responsive cover grid. The thin position bar represents V (viewing position), never confirmed reading or K/F. Import/storage guidance is in an expandable footer and settings; validation errors still appear when relevant. No placeholder titles or invented reading statistics are shown.
+
+The reader gives the original PDF the primary surface, with page navigation and a companion launcher on its bottom edge. Zoom/fit explanations live in the display menu. Book text opens from the text icon and shares the existing reading column; its extraction component stays mounted while hidden. Fit-width limits the displayed original page to 900 CSS pixels on large screens, maintaining its aspect ratio; numeric zoom remains available. This scales the original canvas and does not restyle/reflow its contents. Same-page resizing/zoom retains the old canvas until its replacement is ready and restores a proportional scroll anchor; actual browser anchor behavior remains NOT TESTED.
+
+The companion starts hidden and opens beside the book on screens above 900 px. At narrower widths it opens below the still-available reading surface and scrolls into view only after an explicit open/passage action. It is an ordinary region, not a blocking modal. Closing returns focus to the launcher. Escape inside the region closes it; Ctrl/Command+Enter submits a question while ordinary Enter inserts a newline, respecting input composition. Explicit Stop aborts the active request. Closing preserves the draft/session and does not submit or retry anything.
+
+A short provider/excerpt-sharing disclosure and the confirmed physical-page boundary remain visible in the companion. Range controls, full privacy explanation, memory counts and session details open on request. New books show a confirm-reading action; its separate form still asks about every page through the proposed boundary. Clear-chat/memory lives in a conversation menu with a separate confirmation. Source buttons, optional quote evidence and summary coverage remain intact. Private-debug mode has a compact disclosure with the full existing notice behind it. The composer stays at the panel edge while conversation/history scroll independently. Selecting an extracted passage opens the companion and closes text inspection without authorizing the passage.
+
+**Verified:** production build including TypeScript, original six-page extraction fixture and synthetic companion/provider checks. **NOT TESTED:** visual rendering, real keyboard/focus/scroll interactions, RTL/LTR layout, touch/phone keyboard, responsiveness and browser storage. No Computer Use, inference call, new dependency or storage migration was introduced for this redesign.
+
 ## Current Phase 1 surfaces
 
 The app implements the library, local import status/errors, original-page reader, deletion confirmation and a small reading-settings dialog. Both header and settings expose one Persian/English language switch; labels are not displayed twice. The switch persists in IndexedDB and updates the document's language/direction without remounting the open reader. Translations, tooltips, errors and accessible names share stable keys in [i18n.ts](../apps/web/src/i18n.ts).
@@ -10,21 +24,21 @@ The reader retains previous/next, physical-page entry, fit-to-width and zoom. Ph
 
 ## Phase 2 Book text panel
 
-A compact collapsed-by-default **Book text** disclosure sits below the original PDF and never overlays it. All new copy is centralized in Persian and English. The summary shows saved-page progress; opening it exposes Raw text / Normalized text toggles, physical page index + 1, an optional catalog printed label, paragraph-like blocks, retry and regeneration. Progress reflects committed pages, not estimated percentages.
+A hidden-by-default **Book text** section opens from the reader text icon, below the original PDF within the reading column, and never overlays it. All new copy is centralized in Persian and English. The opened section shows saved-page progress; opening it exposes Raw text / Normalized text toggles, physical page index + 1, an optional catalog printed label, paragraph-like blocks, retry and regeneration. Progress reflects committed pages, not estimated percentages.
 
 Processing starts on opening a book and yields between pages even if this panel stays collapsed. Source buttons set the physical page and focus/scroll the original viewport, with no precise highlight claim. Body text remains Persian with automatic text direction even when controls use English; interface settings never restyle the PDF.
 
 Completed text is reused; unfinished work resumes on reopen. Retry attempts unfinished/failed pages; regeneration invalidates the old generation. A page with no accessible text has an honest empty state, with no OCR suggestion. Storage/session errors have localized retry guidance, while reading remains available.
 
-The panel uses the paper/green/border tokens, a bounded scrollable text area, native keyboard disclosure, labeled progress and pressed toggle states. Controls wrap at narrow widths. Its browser interaction, responsiveness and persistence are **NOT TESTED**; CLI extraction is not evidence of those properties.
+The panel uses the paper/green/border tokens, a bounded scrollable text area, a keyboard-operable opener, labeled progress and pressed toggle states. Controls wrap at narrow widths. Its browser interaction, responsiveness and persistence are **NOT TESTED**; CLI extraction is not evidence of those properties.
 
 ## Phase 3 companion panel
 
-A quiet panel below the PDF/text disclosure contains a visible physical-page boundary, explicit read-prefix confirmation, correction (0 means no confirmed text), and per-book conversation clearing. A confirmation previews all pages through the current page; navigation/source buttons never change K/F. A correction hides chat immediately during the durable write; failure keeps assistance gated, with an explicit conservative retry.
+An on-demand companion region beside the PDF (below it on narrow screens) contains a visible physical-page boundary. Expanding that boundary exposes explicit read-prefix confirmation and correction (0 means no confirmed text); the conversation menu exposes per-book clearing. A confirmation previews all pages through the current page; navigation/source buttons never change K/F. A correction hides chat immediately during the durable write; failure keeps assistance gated, with an explicit conservative retry.
 
 The composer has a labeled multiline input, send/loading/duplicate protection, localized failure and intentional retry. Summary, passage explanation, character and relationship shortcuts are available; names are entered by the reader, never suggested from future text. Book text offers **Ask about passage** using source coordinates, not arbitrary pasted selection. An out-of-bound/stale selection is rejected before a model request. The companion defaults to Persian responses irrespective of interface language; explicit requests for English are supported.
 
-Answers render plain text (no model HTML/Markdown links), optional interpretation labels, optional original-source excerpts and related PDF-page buttons with separate printed labels. No precise highlight is claimed. Summary coverage always states selected/available characters and available/confirmed pages; missing or sampled text has an explicit limited-coverage notice. Later history is neutrally gated after correction or rewinding the viewed page; pending responses expire on book, boundary, generation or conversation changes. Missing provider/relay configuration is honest and leaves reading usable. Remote NVIDIA and OpenRouter modes visibly identify the selected service and disclose excerpt/question/recent-chat sharing; local Ollama stays optional. A compact local-memory status shows the viewed physical PDF page and eligible saved-note count, with a Persian/English explanation that relevant confirmed passages and saved notes are reused for questions. Clear conversation explicitly clears memory too. Answer-validation guidance distinguishes format/schema, overlap and truncation failures (legacy source/quote messages remain compatible) without blaming the question or API key. Displayed evidence is exact original PDF-extracted text, including its original whitespace or letter forms after conservative source-map lookup; related paraphrases can pass word overlap without a quotation, and unfound quote text is omitted. Related sources are not a claim-level semantic guarantee. Unknown/ambiguous name references use a normal clarification, suggesting the spelling in the PDF or selecting the relevant passage; possible Latin/Persian spelling matches are retrieval hints, never confirmed identities. Quota and credential failures have centralized bilingual guidance without paid fallback. HTML HTTP 403 responses have separate gateway/access-path guidance; they do not establish an invalid key or missing account permission, and upstream error bodies never appear in the interface. Browser layout, focus, RTL/LTR and interaction remain **NOT TESTED**. The tables below retain broader proposed design targets; expansion, cancel UI, keyboard shortcuts and media are not Phase 3 deliverables.
+Answers render plain text (no model HTML/Markdown links), optional interpretation labels, optional original-source excerpts and related PDF-page buttons with separate printed labels. No precise highlight is claimed. Summary coverage always states selected/available characters and available/confirmed pages; missing or sampled text has an explicit limited-coverage notice. Later history is neutrally gated after correction or rewinding the viewed page; pending responses expire on book, boundary, generation or conversation changes. Missing provider/relay configuration is honest and leaves reading usable. Remote NVIDIA and OpenRouter modes visibly identify the selected service and disclose excerpt/question/recent-chat sharing; local Ollama stays optional. The optional companion help shows the viewed physical PDF page and eligible saved-note count, with a Persian/English explanation that relevant confirmed passages and saved notes are reused for questions. Clear conversation explicitly clears memory too. Answer-validation guidance distinguishes format/schema, overlap and truncation failures (legacy source/quote messages remain compatible) without blaming the question or API key. Displayed evidence is exact original PDF-extracted text, including its original whitespace or letter forms after conservative source-map lookup; related paraphrases can pass word overlap without a quotation, and unfound quote text is omitted. Related sources are not a claim-level semantic guarantee. Unknown/ambiguous name references use a normal clarification, suggesting the spelling in the PDF or selecting the relevant passage; possible Latin/Persian spelling matches are retrieval hints, never confirmed identities. Quota and credential failures have centralized bilingual guidance without paid fallback. HTML HTTP 403 responses have separate gateway/access-path guidance; they do not establish an invalid key or missing account permission, and upstream error bodies never appear in the interface. Browser layout, focus, RTL/LTR and interaction remain **NOT TESTED**. The tables below retain broader proposed design targets; response expansion and media remain future work. The redesign implements companion open/close, explicit request stopping and the composer shortcut.
 
 ## Local debug capture
 
@@ -40,21 +54,21 @@ The PDF retains its own fonts, page color, layout, and images. Interface font, f
 
 | Token | Value | Role |
 | --- | --- | --- |
-| `paper` | `#F7F1E5` | Main shell |
-| `surface` | `#FFFCF5` | Menus, companion, cards |
-| `ink` | `#242B25` | Primary text |
-| `muted-ink` | `#555D53` | Secondary labels; never faint placeholders |
-| `green` | `#214F3C` | Primary action, links, selected indicator |
-| `on-green` | `#FFFCF5` | Text on green |
-| `control-border` | `#7B8074` | Essential outlines and separators |
-| `wash` | `#E5EBDD` | Selected panel/background, paired with ink |
-| `error` | `#8A302B` | Error text and icon with explicit label |
+| `paper` | `#F7F6F2` | Main shell |
+| `surface` | `#FFFEFA` | Menus, companion, cards |
+| `ink` | `#293A33` | Primary text |
+| `muted-ink` | `#647068` | Secondary labels; never faint placeholders |
+| `green` | `#2C5142` | Primary action, links, selected indicator |
+| `on-green` | `#FFFEFA` | Text on green |
+| `control-border` | `#9DA89C` | Essential outlines and separators |
+| `wash` | `#EAF0E8` | Selected panel/background, paired with ink |
+| `error` | `#963C32` | Error text and icon with explicit label |
 | `warning` | `#795013` | Caution and recoverable quality notices |
-| `focus` | `#155B91` | Visible focus ring |
+| `focus` | `#256C9B` | Visible focus ring |
 
 **Proposed accessibility target:** WCAG 2.2 AA for the interface: normal text at least 4.5:1, large text at least 3:1, and essential control/state boundaries at least 3:1. Test actual state combinations, not just tokens. Links have underlines; statuses include words/icons. Use an opaque 3 px focus ring with a contrasting 2 px gap; do not lower text opacity for disabled controls. The relevant standard is [WCAG 2.2](https://www.w3.org/TR/WCAG22/). No conformance claim is made for arbitrary uploaded PDF content.
 
-No dark mode is promised initially. A later dark shell must keep the original page unaltered unless the user explicitly selects a separately evaluated rendering filter.
+No dark mode is implemented. A later dark shell must keep the original page unaltered unless the user explicitly selects a separately evaluated rendering filter.
 
 ## Typography, language, and rhythm
 
@@ -74,7 +88,7 @@ Spacing scale: 4, 8, 12, 16, 24, 32, 48 px. Cards/panels use 12 px radii; small 
 | 768–1199 px | Centered page with optional 280–320 px companion rail if adequate width remains; otherwise use the mobile panel pattern. Illustration opens a collapsible adjacent/below-book surface. |
 | 1200 px and up | Centered book, 280–320 px companion rail on inline-end (left in RTL). Optional 240–280 px illustration rail on inline-start when the book still has at least 640 px; otherwise collapse artwork below. Character notes replace companion detail in its rail. |
 
-The shell is designed to avoid horizontal scrolling; only the zoomed PDF viewport pans. Phase 1 renders one page at a time with a bounded backing canvas, rather than a continuous multi-page viewer. There are no side rails yet; current mobile controls wrap, and the library changes to one column. The longer-term rail layouts above are proposals. Responsive behavior is **NOT TESTED** in-browser. A PDF cannot promise text reflow at 320 px: provide fit-width and zoom/pan and report limitations honestly.
+The shell is designed to avoid horizontal scrolling; only the zoomed PDF viewport pans. The reader renders one page at a time with a bounded backing canvas. The implemented companion rail is 340-390 px above 900 px, with a stacked reading/companion layout below that breakpoint. The cover grid uses four, three and two columns as space narrows. Media rails in the table remain proposals. Responsive behavior is **NOT TESTED** in-browser. A PDF cannot promise text reflow at 320 px: provide fit-width and zoom/pan and report limitations honestly.
 
 ## Screen and component specifications
 
