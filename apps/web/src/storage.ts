@@ -360,7 +360,7 @@ export function saveSceneResult(book: Book, request: SceneRequest, result: Scene
       prompt: result.prompt!, entityIds: plan.entityIds, sources: request.sources, image: image!, model: result.model!, createdAt: Date.now() });
     // Bound private storage, retaining first visual anchors for the book.
     const retained = assets.slice(-24), ids = new Set(retained.map(a => a.id));
-    const visit = { envelope, decision: plan.decision, assetId: plan.decision === 'generate' ? request.jobId : plan.reuseId, createdAt: Date.now() };
+    const visit = { envelope, decision: plan.decision, assetId: plan.decision === 'generate' ? request.jobId : plan.reuseId, createdAt: Date.now(), ...(plan.notice ? { notice: plan.notice } : {}) };
     const visits = [...library.visits, visit].filter(v => !v.assetId || ids.has(v.assetId)).slice(-240);
     tx.objectStore('scenes').put({ ...library, entities, assets: retained, visits, lease: undefined, revision: library.revision + 1 }); done(true);
   })).then(ok => { if (ok) notifyCompanion(); return ok; });

@@ -21,6 +21,7 @@ const snapshot = { book: { id: 'scene-book', instanceId: 'instance-1', pageCount
 const library = s.emptyScenes(snapshot);
 const request = s.buildSceneRequest(snapshot, library, 1, 'job-1');
 assert.ok(!JSON.stringify(s.sceneMessages(request)).includes('راز_آینده'));
+assert.deepEqual(s.sceneResponseFormat(request).json_schema.schema.properties.decision.enum, ['generate', 'reuse']);
 assert.ok(request.sources.some(x => x.pdfPageIndex === 0));
 assert.equal(request.identity.contextBoundary.pdf_page_index, 2);
 assert.equal(s.validateSceneRequest(request), request);
@@ -40,15 +41,44 @@ const bad = structuredClone(request); bad.sources[0].rawEnd += 1;
 assert.throws(() => s.validateSceneRequest(bad), /sceneInvalid/);
 const plan = { decision: 'generate', reuseId: '', label: 'کنار پنجرهٔ ایستگاه', description: 'Rain outside an old railway station window, soft afternoon light. Narges stands inside.',
   sceneQuote: current, entityIds: ['narges'], sourceIds: ['S1'], entities: [{ id: 'narges', name: 'نرگس', kind: 'character', description: 'Blue coat, standing by a window. Unspecified face is an artistic continuity choice.', sourceId: 'S2', quote: opening }] };
-assert.deepEqual(s.validateScenePlan(plan, request), plan);
-assert.throws(() => s.validateScenePlan({ ...plan, sceneQuote: 'شاهد ساختگی' }, request), /sceneInvalid/);
-assert.throws(() => s.validateScenePlan({ ...plan, entities: [{ ...plan.entities[0], quote: 'شاهد ساختگی' }] }, request), /sceneInvalid/);
-assert.throws(() => s.validateScenePlan({ ...plan, reuseId: 'missing', decision: 'reuse' }, request), /sceneInvalid/);
+const checkedPlan = s.validateScenePlan(plan, request);
+assert.equal(checkedPlan.description, plan.description); assert.equal(checkedPlan.sceneQuote, plan.sceneQuote);
+assert.deepEqual(s.validateScenePlan(checkedPlan, request), checkedPlan, 'normalization is idempotent across relay, client and storage');
+assert.equal(s.validateScenePlan({ ...plan, sceneQuote: 'شاهد ساختگی' }, request).sceneQuote, '', 'omit unverified optional quote without blocking art direction');
+assert.equal(s.validateScenePlan({ ...plan, entities: [{ ...plan.entities[0], quote: 'شاهد ساختگی' }] }, request).entities.length, 0, 'unverified memory is omitted, not saved');
+assert.equal(s.validateScenePlan({ ...plan, reuseId: 'missing', decision: 'reuse' }, request).decision, 'generate', 'first request always produces an image decision');
 const withMemory = { ...request, entities: plan.entities, previous: [{ id: 'asset-1', label: plan.label, description: plan.description, entityIds: ['narges'] }] };
-assert.throws(() => s.validateScenePlan(plan, withMemory), /sceneInvalid/, 'first descriptions cannot be replaced');
+const repeated = s.validateScenePlan({ ...plan, entities: [{ ...plan.entities[0], description: 'A different face which must not replace the first description.' }] }, withMemory);
+assert.equal(repeated.entities.length, 0); assert.deepEqual(repeated.entityIds, ['narges'], 'first descriptions cannot be replaced');
+assert.equal(s.validateScenePlan({ ...plan, decision: 'none' }, withMemory).decision, 'reuse');
+assert.equal(s.validateScenePlan({ decision: 'none' }, request).notice, 'artistic');
+assert.equal(s.validateScenePlan({ decision: 'generate', description: 'A quiet railway window.' }, request).decision, 'generate');
+assert.throws(() => s.validateScenePlan({}, request), error => error.reason === 'decision');
+assert.throws(() => s.validateScenePlan([], request), error => error.reason === 'plan_shape');
+const formatted = { ...request, sources: [{ id: 'S1', pdfPageIndex: 1, rawStart: 0, rawEnd: 58,
+  text: '😀 ﻟﻴﻼ  با پالتوی آبی\nکنار پنجره ایستاد.\n\nباران شروع شد.' }] };
+formatted.sources[0].rawEnd = cp(formatted.sources[0].text);
+const repaired = s.inspectScenePlan({ ...plan, sceneQuote: 'لیلا با پالتوی آبی کنار پنجره ایستاد.', entityIds: ['شخصیت.یک'],
+  entities: [{ ...plan.entities[0], id: 'شخصیت.یک', name: 'لیلا', quote: 'لیلا با پالتوی آبی', sourceId: 'mistaken-source' }] }, formatted);
+assert.ok(repaired.plan.sceneQuote.includes('\n'));
+assert.equal(repaired.plan.entities[0].name, 'ﻟﻴﻼ');
+assert.ok(repaired.plan.entities[0].quote.includes('  '));
+assert.ok(formatted.sources[0].text.includes(repaired.plan.entities[0].quote));
+assert.ok(repaired.diagnostics.repairs.includes('scene_quote_restored'));
+assert.ok(repaired.diagnostics.repairs.includes('entity_quote_restored'));
+assert.deepEqual(s.validateScenePlan(repaired.plan, formatted), repaired.plan);
+assert.equal(s.recoverSceneQuote('ل', [{ ...formatted.sources[0], text: 'ﻻ' }]), null, 'never invent a partial-ligature raw quote');
+const oversized = s.validateScenePlan({ ...plan, label: '🌙'.repeat(140), description: '🌙'.repeat(900), entities: [] }, request);
+assert.equal(cp(oversized.label), 100); assert.equal(cp(oversized.description), 440); assert.ok(cp(s.scenePrompt(oversized, request)) < 1600);
 const maximum = { ...plan, description: '🌙'.repeat(440), entityIds: ['a', 'b', 'c'], entities: ['a', 'b', 'c'].map(id => ({ id, kind: 'character', name: '🌙'.repeat(80), description: '🌙'.repeat(180) })) };
 assert.ok(cp(s.scenePrompt(maximum, { entities: [] })) < 1600);
 assert.ok(s.scenePrompt(plan, request).includes(plan.entities[0].description), 'full saved anchor, never truncated');
+const envelope = { identity: request.identity, pageIndex: request.pageIndex };
+const oldEmpty = { ...library, visits: [{ envelope, decision: 'none', assetId: '', createdAt: 0 }] };
+assert.equal(s.cachedSceneVisit(oldEmpty, request), undefined, 'legacy empty decisions cannot suppress the next image request');
+const cached = { ...oldEmpty, assets: [{ id: 'existing', envelope }], visits: [{ envelope, decision: 'generate', assetId: 'existing', createdAt: 0 }] };
+assert.equal(s.cachedSceneVisit(cached, request).assetId, 'existing');
+assert.equal(s.cachedSceneVisit({ ...cached, assets: [] }, request), undefined, 'a visit without image bytes must regenerate');
 const later = { identity: { ...request.identity, contextBoundary: { pdf_page_index: 3, offset: 0 } }, pageIndex: 2 };
 assert.equal(s.sceneAllowed(later, request.identity), false);
 for (const field of ['documentId', 'instanceId', 'generationId', 'conversationEpoch']) assert.equal(s.sceneAllowed({ ...later, identity: { ...request.identity, [field]: 'other' } }, request.identity), false);
@@ -85,7 +115,7 @@ try {
   let r = await post(); assert.equal(r.status, 200); const generated = await r.json(); assert.equal(generated.model, CLOUDFLARE_IMAGE_MODEL); assert.equal(calls.length, 2);
   r = await fetch(base + '/api/companion/image-outcome', { method: 'POST', headers, body: JSON.stringify({ traceId, event: 'decoded' }) }); assert.equal(r.status, 200);
   r = await fetch(base + '/api/companion/image-outcome', { method: 'POST', headers, body: JSON.stringify({ traceId, event: 'decoded', prompt: 'PRIVATE_BODY' }) }); assert.equal(r.status, 400);
-  for (const decision of ['reuse', 'none']) { mode = decision; calls = []; r = await post(withMemory); assert.equal(r.status, 200); assert.equal((await r.json()).plan.decision, decision); assert.equal(calls.length, 1); }
+  for (const decision of ['reuse', 'none']) { mode = decision; calls = []; r = await post(withMemory); assert.equal(r.status, 200); const result = await r.json(); assert.equal(result.plan.decision, 'reuse'); assert.equal(result.plan.reuseId, 'asset-1'); assert.equal(result.plan.notice, 'unchanged'); assert.equal(calls.length, 1); }
   for (const failure of ['malformed', 'truncated']) { mode = failure; calls = []; r = await post(); assert.equal(r.status, 400); assert.equal((await r.json()).error, 'sceneInvalid'); assert.equal(calls.length, 1); }
   for (const failure of ['quota', 'network']) { mode = failure; calls = []; r = await post(); assert.equal(r.status, 502); assert.equal(calls.length, 2, 'no inference retry/fallback'); }
   mode = 'ok'; calls = []; r = await post({ ...request, purpose: 'whole_book_cover' }); assert.equal(r.status, 400); assert.equal(calls.length, 0);
@@ -93,6 +123,10 @@ try {
   const usage = await fetch(base + '/api/companion/image-usage').then(r => r.json());
   assert.equal(usage.generatedToday, 1); assert.equal(usage.attemptsToday, 3); assert.equal(usage.uncertainAttemptsToday, 2);
   assert.equal(usage.actualCostUsd, null); assert.equal(usage.actualAccountRemaining, null);
+  const llmUsage = JSON.parse(await readFile(join(folder, 'companion-usage.json'), 'utf8'));
+  assert.ok(llmUsage.calls.some(c => c.sceneValidation?.repairs.includes('entity_id_mapped')));
+  assert.ok(llmUsage.calls.some(c => c.sceneValidation?.reason === 'brief_json_invalid'));
+  assert.ok(llmUsage.calls.some(c => c.sceneValidation?.reason === 'brief_truncated'));
   assert.equal(usage.quota.localRemainingImagesEstimate, Math.floor((10000 - 3 * IMAGE_RATE.neurons) / IMAGE_RATE.neurons));
   const rows = JSON.parse(await readFile(join(folder, 'image-usage.json'), 'utf8'));
   assert.equal(rows.calls.find(c => c.httpStatus === 429).outcome, 'failed_outcome_unknown');
@@ -113,7 +147,7 @@ try {
   assert.ok(!(await readFile(join(legacyFolder, 'image-usage.json'), 'utf8')).includes('PRIVATE_BODY'));
   const journal = await readFile(join(folder, 'cover-debug.jsonl'), 'utf8');
   for (const forbidden of [opening, current, plan.description, 'PRIVATE_REASONING', 'PRIVATE_BODY', config.key, config.cloudflareKey, config.cloudflareAccountId, imageBytes.toString('base64')]) {
-    assert.ok(!JSON.stringify(rows).includes(forbidden)); assert.ok(!journal.includes(forbidden));
+    assert.ok(!JSON.stringify(rows).includes(forbidden)); assert.ok(!journal.includes(forbidden)); assert.ok(!JSON.stringify(llmUsage).includes(forbidden));
   }
   // Delayed model completion after client disconnect must never dispatch image.
   mode = 'cancel'; calls = []; let unblock; blocked = new Promise(resolve => { unblock = resolve; });
@@ -123,7 +157,7 @@ try {
   await new Promise(resolve => setTimeout(resolve, 30)); unblock(); await new Promise(resolve => setTimeout(resolve, 30));
   assert.equal(calls.length, 1);
   await checkSceneStorage(s, snapshot, request, generated);
-  console.log('PASS: scene K/view/Unicode envelopes, opening context, source-backed frozen visual anchors, generation/reuse/none, multipart fixed providers, malformed/truncated stop, quota/network no retry, cancellation, private metadata and scoped quota ledger, atomic storage guards (synthetic IDB double).');
+  console.log('PASS: scene K/view/Unicode envelopes; PDF whitespace/Arabic forms restored to raw quotes; optional invalid memory omitted and first descriptions preserved; compact/idempotent plans, image-or-reuse including legacy empty decisions; fixed multipart providers; malformed/truncated stop; quota/network no retry; cancellation; private granular validation/usage metadata; atomic storage guards (synthetic IDB double).');
 } finally {
   server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
   assert.ok(resolve(folder).startsWith(resolve(tmpdir()) + sep) && resolve(folder).includes('taleaura-scenes-'));

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons';
 import { translator, type Language, type MessageKey } from './i18n';
 import { identityOf, comparePosition, type RequestIdentity } from './companion';
-import { buildSceneRequest, eligibleScenes, sceneAllowed, sceneIdentityMatches, validateScenePlan, type SceneAsset, type SceneResult } from './scene';
+import { buildSceneRequest, cachedSceneVisit, eligibleScenes, sceneAllowed, sceneIdentityMatches, validateScenePlan, type SceneAsset, type SceneNotice, type SceneResult } from './scene';
 import { claimScene, clearScenes, getCompanionSnapshot, getSceneState, releaseScene, saveSceneResult, subscribeCompanion, type Book } from './storage';
 
 type State = NonNullable<Awaited<ReturnType<typeof getSceneState>>>;
@@ -26,7 +26,9 @@ export default function ScenePanel({ book, pageIndex, language, open, ready, clo
   const t = translator(language), number = (n: number) => new Intl.NumberFormat(language).format(n);
   const [state, setState] = useState<State | null>(null), [usage, setUsage] = useState<Usage | null>(null);
   const [pending, setPending] = useState(false), [issue, setIssue] = useState<MessageKey | null>(null);
-  const [selection, setSelection] = useState<{ identity: RequestIdentity; pageIndex: number; assetId: string; empty: boolean; reused: boolean } | null>(null);
+  type Selected = { identity: RequestIdentity; pageIndex: number; assetId: string; empty: boolean; reused: boolean;
+    notice?: SceneNotice | 'checking' | 'previous_unverified' | 'cached' };
+  const [selection, setSelection] = useState<Selected | null>(null);
   const [expanded, setExpanded] = useState(false), [clearPrompt, setClearPrompt] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null), panel = useRef<HTMLElement>(null);
   const flight = useRef<{ controller: AbortController; identity?: RequestIdentity; revision?: number; committing?: boolean; jobId: string } | null>(null);
@@ -69,16 +71,21 @@ export default function ScenePanel({ book, pageIndex, language, open, ready, clo
     const job = { controller: new AbortController(), identity: undefined as RequestIdentity | undefined, revision: undefined as number | undefined, committing: false, jobId: crypto.randomUUID() };
     flight.current = job; setPending(true); setIssue(null); setSelection(null);
     let deadline: ReturnType<typeof setTimeout> | undefined;
+    let previousSelection: Selected | undefined;
     const check = () => { if (job.controller.signal.aborted || !alive.current || live.current.pageIndex !== pageIndex || !live.current.open) throw new Error('sceneStale'); };
     try {
       const [snapshot, latest] = await Promise.all([getCompanionSnapshot(book), getSceneState(book, pageIndex)]); check();
       if (!snapshot || !latest || snapshot.generationId !== latest.library.generationId) throw new Error('sceneStale');
       const request = buildSceneRequest(snapshot, latest.library, pageIndex, job.jobId); job.identity = request.identity; job.revision = request.libraryRevision;
       if (!sceneIdentityMatches(identityOf(latest.snapshot, pageIndex), request.identity)) throw new Error('sceneStale');
-      const allowed = eligibleScenes(latest.library, request.identity);
-      const cached = [...allowed.visits].reverse().find(v => v.envelope.pageIndex === pageIndex && comparePosition(v.envelope.identity.contextBoundary!, request.identity.contextBoundary!) === 0);
+      const cached = cachedSceneVisit(latest.library, request);
       if (cached) {
-        setState(latest); setSelection({ identity: request.identity, pageIndex, assetId: cached.assetId, empty: cached.decision === 'none', reused: true }); return;
+        setState(latest); setSelection({ identity: request.identity, pageIndex, assetId: cached.assetId, empty: false, reused: false, notice: cached.notice || 'cached' }); return;
+      }
+      const previousId = request.previous.at(-1)?.id;
+      if (previousId) {
+        previousSelection = { identity: request.identity, pageIndex, assetId: previousId, empty: false, reused: false, notice: 'checking' };
+        setState(latest); setSelection(previousSelection);
       }
       if (!await claimScene(book, request)) throw new Error('chatBusy'); check();
       deadline = setTimeout(() => job.controller.abort(), 185000);
@@ -101,10 +108,14 @@ export default function ScenePanel({ book, pageIndex, language, open, ready, clo
       if (!await saveSceneResult(book, request, result, image)) throw new Error('sceneStale'); check();
       if (image) reportImage(job.jobId, 'saved');
       await refresh(); check();
-      setSelection({ identity: request.identity, pageIndex, assetId: plan.decision === 'generate' ? job.jobId : plan.reuseId, empty: plan.decision === 'none', reused: plan.decision === 'reuse' });
+      setSelection({ identity: request.identity, pageIndex, assetId: plan.decision === 'generate' ? job.jobId : plan.reuseId, empty: false, reused: plan.decision === 'reuse', notice: plan.notice });
     } catch (error) {
       reportImage(job.jobId, job.controller.signal.aborted || (error instanceof Error && error.message === 'sceneStale') ? 'discarded' : 'failed');
-      if (alive.current && live.current.pageIndex === pageIndex && live.current.open) setIssue(job.controller.signal.aborted ? 'sceneStale' : errorKey(error instanceof Error ? error.message : 'sceneUnavailable'));
+      if (alive.current && live.current.pageIndex === pageIndex && live.current.open) {
+        if (previousSelection && !job.controller.signal.aborted && !(error instanceof Error && error.message === 'sceneStale')) setSelection({ ...previousSelection, notice: 'previous_unverified' });
+        else setSelection(null);
+        setIssue(job.controller.signal.aborted ? 'sceneStale' : errorKey(error instanceof Error ? error.message : 'sceneUnavailable'));
+      }
     } finally {
       clearTimeout(deadline); await releaseScene(book, job.jobId).catch(() => {});
       if (flight.current === job) { flight.current = null; if (alive.current) setPending(false); }
@@ -119,7 +130,7 @@ export default function ScenePanel({ book, pageIndex, language, open, ready, clo
     <header className="scene-header"><div className="scene-emblem"><Icon name="spark" size={25} /></div><div><span className="scene-kicker">{t('sceneKicker')}</span><h2 id="scene-heading">{t('sceneTitle')}</h2></div><button className="icon-button" onClick={close} aria-label={t('close')}><Icon name="close" /></button></header>
     <div className="scene-scroll">
       <div className="scene-page-label"><span className="scene-dot" />{t('textPage', { page: number(pageIndex + 1) })}</div>
-      {asset ? <figure className="scene-figure"><ScenePicture asset={asset} expand={() => setExpanded(true)} expandLabel={t('sceneExpand')} /><figcaption><span className="scene-provenance">{t('sceneGenerated')}</span><h3 dir="auto">{asset.label}</h3>{currentSelection?.reused && <p className="scene-muted">{t('sceneReused')}</p>}</figcaption></figure> : <div className={`scene-empty ${pending ? 'scene-pending' : ''}`} aria-busy={pending}><div className="scene-window" aria-hidden="true"><div /><Icon name="spark" size={34} /></div><h3 role="status">{t(pending ? 'sceneWorking' : currentSelection?.empty ? 'sceneNone' : 'sceneInvitation')}</h3><p>{t(pending ? 'sceneWorkingHint' : 'sceneIntro')}</p></div>}
+      {asset ? <figure className="scene-figure"><ScenePicture asset={asset} expand={() => setExpanded(true)} expandLabel={t('sceneExpand')} /><figcaption><span className="scene-provenance">{t('sceneGenerated')}</span><h3 dir="auto">{asset.label}</h3>{currentSelection?.notice && <p className="scene-muted" role="status">{t(currentSelection.notice === 'unchanged' ? 'sceneReused' : currentSelection.notice === 'artistic' ? 'sceneArtistic' : currentSelection.notice === 'checking' ? 'sceneCheckingPrevious' : currentSelection.notice === 'cached' ? 'sceneCached' : 'scenePreviousUnverified')}</p>}</figcaption></figure> : <div className={`scene-empty ${pending ? 'scene-pending' : ''}`} aria-busy={pending}><div className="scene-window" aria-hidden="true"><div /><Icon name="spark" size={34} /></div><h3 role="status">{t(pending ? 'sceneWorking' : currentSelection?.empty ? 'sceneNone' : 'sceneInvitation')}</h3><p>{t(pending ? 'sceneWorkingHint' : 'sceneIntro')}</p></div>}
       {issue && <p className="scene-error" role="alert">{t(issue)}</p>}
       {!permitted && <div className="scene-boundary"><p>{t('sceneBoundary')}</p><button className="quiet-button" onClick={openRange}>{t('sceneOpenRange')}</button></div>}
       <div className="scene-main-action">{pending ? <button className="quiet-button" onClick={() => flight.current?.controller.abort()}><Icon name="stop" size={16} />{t('cancelAction')}</button> : <button className="primary-button" disabled={!ready || !permitted || !state || !navigator.onLine} onClick={() => void requestScene()}><Icon name="spark" size={18} />{t(asset ? 'sceneCheck' : 'sceneCreate')}</button>}</div>

@@ -78,6 +78,20 @@ export async function createUsageLog({ directory } = {}) {
         call.cost = { usd, status: usd === null ? 'not_reported' : 'provider_reported' };
       });
     },
+    sceneValidation(id, report) {
+      const allowed = new Set(['compact_text', 'optional_entities', 'entity_shape', 'existing_entity_preserved', 'entity_evidence_omitted', 'duplicate_entity',
+        'entity_id_mapped', 'entity_quote_restored', 'entity_references', 'source_references', 'current_source_attached', 'scene_quote_omitted', 'scene_quote_restored', 'reuse_target_repaired', 'artistic_first_image']);
+      return mutate(() => {
+        const call = ledger.calls.find(c => c.id === id); if (!call) return;
+        call.sceneValidation = {
+          category: ['accepted', 'repaired', 'rejected'].includes(report?.category) ? report.category : 'rejected',
+          reason: ['plan_shape', 'decision', 'brief_json_invalid', 'brief_content_missing', 'brief_truncated'].includes(report?.reason) ? report.reason : null,
+          repairs: Array.isArray(report?.repairs) ? [...new Set(report.repairs.filter(x => allowed.has(x)))].slice(0, 20) : [],
+          discardedEntities: count(report?.discardedEntities) ?? 0,
+          decision: ['generate', 'reuse'].includes(report?.decision) ? report.decision : null,
+        };
+      });
+    },
     finish(id, { transport, validation, imagesGenerated } = {}) {
       return mutate(() => {
         const call = ledger.calls.find(c => c.id === id); if (!call) return;

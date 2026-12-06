@@ -123,7 +123,7 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
       const shape = { type: 'string' };
       const fields = Object.keys(service.COVER_BRIEF_LIMITS);
       const body = { model: CHAT_MODEL, messages: scene ? scenes.sceneMessages(request) : service.coverMessages(request), stream: false, max_tokens: scene ? 2400 : 3000, temperature: 0.2, chat_template_kwargs: { enable_thinking: false },
-        response_format: scene ? scenes.sceneResponseFormat() : { type: 'json_schema', json_schema: { name: 'cover_brief', strict: true, schema: { type: 'object', additionalProperties: false,
+        response_format: scene ? scenes.sceneResponseFormat(request) : { type: 'json_schema', json_schema: { name: 'cover_brief', strict: true, schema: { type: 'object', additionalProperties: false,
           required: fields, properties: Object.fromEntries(fields.map(field => [field, shape])) } } } };
       await journal?.write(traceId, 'brief.request', { provider: 'nvidia', model: CHAT_MODEL, messages: body.messages, sourceCount: request.sources.length, coverage: request.coverage,
         parameters: { stream: body.stream, maxOutputTokens: body.max_tokens, temperature: body.temperature, chatTemplate: body.chat_template_kwargs, responseFormat: body.response_format } });
@@ -131,17 +131,25 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
       const finishReason = data.choices?.[0]?.finish_reason;
       const content = data.choices?.[0]?.message?.content;
       await journal?.write(traceId, 'brief.response_text', { finishReason: finishReason || null, content: typeof content === 'string' ? content : null, contentType: typeof content });
-      if (finishReason === 'length') { await journal?.write(traceId, 'brief.rejected', { reason: 'brief_truncated' }); throw new CoverError('coverInvalid', 'brief_truncated'); }
+      if (finishReason === 'length') {
+        if (scene) await usage.sceneValidation(id, { category: 'rejected', reason: 'brief_truncated' });
+        await journal?.write(traceId, 'brief.rejected', { reason: 'brief_truncated' }); throw new CoverError('coverInvalid', 'brief_truncated');
+      }
       try {
         let parsed;
         try { parsed = JSON.parse(content); }
         catch { throw new CoverError('coverInvalid', typeof content === 'string' ? 'brief_json_invalid' : 'brief_content_missing'); }
-        const validated = scene ? scenes.validateScenePlan(parsed, request) : service.validateCoverBrief(parsed, request);
+        let validated;
+        if (scene) {
+          const inspected = scenes.inspectScenePlan(parsed, request); validated = inspected.plan;
+          await usage.sceneValidation(id, inspected.diagnostics);
+        } else validated = service.validateCoverBrief(parsed, request);
         await journal?.write(traceId, 'brief.validated', validated);
         return validated;
       }
       catch (error) {
         const reason = error?.reason || (scene ? 'scene_plan_shape_or_sources' : error?.name === 'CoverBriefValidationError' ? error.message : 'brief_shape');
+        if (scene) await usage.sceneValidation(id, { category: 'rejected', reason });
         await journal?.write(traceId, 'brief.rejected', { reason });
         throw error instanceof CoverError ? error : new CoverError('coverInvalid', reason);
       }
