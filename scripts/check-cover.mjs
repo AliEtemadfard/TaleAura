@@ -32,6 +32,18 @@ assert.equal(c.validateCoverBrief({ detailedSynopsis: 'A short but imperfect dos
 assert.throws(() => c.validateCoverBrief([], request), error => error.reason === 'brief_shape');
 const prompt = c.coverPrompt(brief);
 assert.ok(prompt.includes(brief.detailedSynopsis) && prompt.includes(brief.settingPeriod) && prompt.includes(brief.characters) && prompt.includes(brief.atmosphere) && prompt.includes('One strong symbolic subject') && prompt.includes('No text'));
+const verboseBrief = Object.fromEntries(Object.entries(brief).map(([field, value]) => [field, value + (' 🌙 ' + text).repeat(12)]));
+const shortBrief = c.validateCoverBrief(verboseBrief, request);
+for (const [field, limit] of Object.entries(c.COVER_BRIEF_LIMITS)) {
+  assert.ok(Array.from(shortBrief[field]).length <= limit);
+  assert.ok(shortBrief[field].isWellFormed(), 'do not split Unicode characters');
+}
+const maximumBrief = Object.fromEntries(Object.entries(c.COVER_BRIEF_LIMITS).map(([field, limit]) => [field, '🌙'.repeat(limit)]));
+assert.ok(Array.from(c.coverPrompt(maximumBrief).replace(/\r?\n/g, '\r\n')).length <= c.COVER_IMAGE_PROMPT_LIMIT);
+assert.equal(c.coverPrompt(verboseBrief), c.coverPrompt(shortBrief), 'legacy long briefs also produce a compact prompt');
+assert.ok(c.coverPrompt(verboseBrief).includes(brief.concept));
+assert.ok(!c.coverPrompt({}).includes('undefined'));
+assert.deepEqual(JSON.parse(c.coverMessages(request)[1].content).maxCharacters, c.COVER_BRIEF_LIMITS);
 
 // Whole-book cover material has no route into the ordinary K-gated request.
 const state = { book: { id: identity.documentId, instanceId: identity.instanceId, pageCount: 2, reading: { K: { pdf_page_index: 1, offset: 0 }, F: { pdf_page_index: 2, offset: 0 }, V: { pdf_page_index: 1, zoom_or_fit: 'width' }, boundary_revision: 0 } }, generationId: identity.generationId,
@@ -55,15 +67,18 @@ const mockFetch = async (url, options) => {
     assert.equal(options.headers.Authorization, 'Bearer synthetic-chat-key');
     assert.equal(body.model, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
     assert.ok(body.response_format.json_schema.schema.properties.detailedSynopsis);
+    assert.equal(body.response_format.json_schema.schema.required[0], 'concept');
+    assert.equal(body.response_format.json_schema.schema.required.at(-1), 'detailedSynopsis');
     assert.equal(body.max_tokens, 3000);
     if (mode === 'quota') return Response.json({ error: 'private upstream detail' }, { status: 429 });
-    const content = mode === 'malformed' ? '{' : JSON.stringify(mode === 'invalid' ? [] : brief);
-    return Response.json({ choices: [{ finish_reason: 'stop', message: { content, reasoning: 'PRIVATE_REASONING' } }], usage: { prompt_tokens: 90, completion_tokens: 60, total_tokens: 150 } });
+    const content = mode === 'malformed' || mode === 'truncated' ? '{' : JSON.stringify(mode === 'invalid' ? [] : mode === 'verbose' ? verboseBrief : brief);
+    return Response.json({ choices: [{ finish_reason: mode === 'truncated' ? 'length' : 'stop', message: { content, reasoning: 'PRIVATE_REASONING' } }], usage: { prompt_tokens: 90, completion_tokens: 60, total_tokens: 150 } });
   }
   assert.equal(String(url), COVER_IMAGE_URL);
   assert.equal(options.headers.Authorization, 'Bearer synthetic-image-key');
   assert.equal(body.samples, 1); assert.equal(body.steps, 4); assert.equal(body.width, 1024); assert.equal(body.image, null); assert.equal('seed' in body, false);
   assert.ok(body.prompt.includes(brief.concept));
+  assert.ok(Array.from(body.prompt).length <= c.COVER_IMAGE_PROMPT_LIMIT);
   if (mode === 'image422') return Response.json({ detail: [{ type: 'extra_forbidden', loc: ['body', 'seed'], msg: 'Extra inputs are not permitted', input: 'private-input-marker' }] }, { status: 422 });
   return Response.json(artifact);
 };
@@ -113,11 +128,18 @@ try {
   assert.ok(!JSON.stringify(lines).includes('PRIVATE_REASONING') && !JSON.stringify(lines).includes(artifact.artifacts[0].base64));
   assert.ok(!JSON.stringify(lines).includes('private-input-marker'));
   assert.ok(JSON.stringify(lines).includes('راز پایان کتاب در نامهٔ مادر'));
+  mode = 'verbose'; calls = []; response = await postWithTrace(); assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).brief, shortBrief); assert.equal(calls.length, 2);
+  assert.equal(calls[1].body.prompt, c.coverPrompt(shortBrief));
+  mode = 'truncated'; calls = []; response = await postWithTrace(); assert.equal(response.status, 400);
+  assert.equal(calls.length, 1, 'never generate an image or retry after truncated summary JSON');
+  const updatedLedger = JSON.parse(await readFile(join(folder, 'companion-usage.json'), 'utf8'));
+  assert.equal(updatedLedger.calls.length, 10); assert.equal(updatedLedger.calls.at(-1).validation, 'brief_truncated');
 } finally {
   await new Promise(resolve => server.close(resolve)); server.closeAllConnections();
   const root = resolve(tmpdir()) + sep;
   assert.ok(resolve(folder).startsWith(root)); await rm(folder, { recursive: true, force: true });
 }
-console.log('PASS: whole-book cover sampling/coverage and separate K-gated chat; permissive detailed cover dossier; fixed NVIDIA two-stage wire contract; private keys/reasoning; 422 field diagnostics redact raw values; no image after malformed top-level brief or quota; usage with unknown costs; exact local model prompts and response text logged with secrets/reasoning/image bytes excluded; local origin guard (synthetic only).');
+console.log('PASS: whole-book sampling and separate K-gated chat; concise cover brief, Unicode field caps and short prompt for legacy/oversized output; fixed NVIDIA two-stage contract; private keys/reasoning; 422 diagnostics; no image/retry after truncation, malformed brief or quota; usage with unknown costs; exact local prompts/visible response logging excludes secrets/reasoning/image bytes; local origin guard (synthetic only).');
 await checkCloudflareCover(request, brief, artifact, prompt);
 console.log('NOT TESTED: live provider/model quality, actual image decode/render, IndexedDB migration and browser cancellation/cross-tab interactions.');

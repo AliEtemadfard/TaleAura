@@ -112,8 +112,8 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
     };
     const brief = await attempt('cover_brief', CHAT_MODEL, async id => {
       const shape = { type: 'string' };
-      const fields = ['detailedSynopsis', 'settingPeriod', 'setting', 'characters', 'atmosphere', 'visualMotifs', 'concept', 'palette'];
-      const body = { model: CHAT_MODEL, messages: service.coverMessages(request), stream: false, max_tokens: 3000, temperature: 0.35, chat_template_kwargs: { enable_thinking: false },
+      const fields = Object.keys(service.COVER_BRIEF_LIMITS);
+      const body = { model: CHAT_MODEL, messages: service.coverMessages(request), stream: false, max_tokens: 3000, temperature: 0.2, chat_template_kwargs: { enable_thinking: false },
         response_format: { type: 'json_schema', json_schema: { name: 'cover_brief', strict: true, schema: { type: 'object', additionalProperties: false,
           required: fields, properties: Object.fromEntries(fields.map(field => [field, shape])) } } } };
       await debug?.write(traceId, 'brief.request', { provider: 'nvidia', model: CHAT_MODEL, messages: body.messages, sourceCount: request.sources.length, coverage: request.coverage,

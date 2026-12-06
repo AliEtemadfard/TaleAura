@@ -29,7 +29,8 @@ export async function checkCloudflareCover(request, brief, artifact, expectedPro
     assert.ok(wire.headers.get('content-type').startsWith('multipart/form-data; boundary='));
     const form = await wire.formData();
     assert.deepEqual([...form.keys()], ['prompt', 'width', 'height']);
-    assert.equal(form.get('prompt'), expectedPrompt.replace(/\r?\n/g, '\r\n'), 'send the complete dossier without clipping fields');
+    assert.equal(form.get('prompt'), expectedPrompt.replace(/\r?\n/g, '\r\n'), 'send the short visual brief with exact logged line endings');
+    assert.ok(Array.from(form.get('prompt')).length <= 1600);
     assert.equal(form.get('width'), '1024'); assert.equal(form.get('height'), '1024');
     if (mode === 'network') throw new Error('private upstream text synthetic-cloudflare-key');
     if (Number.isInteger(mode)) return Response.json({ error: 'PRIVATE_BODY synthetic-cloudflare-key' }, { status: mode });
@@ -76,7 +77,7 @@ export async function checkCloudflareCover(request, brief, artifact, expectedPro
       try { assert.equal((await fetch(`http://127.0.0.1:${disabled.address().port}/api/companion/status`).then(r => r.json())).coversConfigured, false); }
       finally { disabled.closeAllConnections(); await new Promise(resolve => disabled.close(resolve)); }
     }
-    console.log('PASS: Cloudflare FLUX.2 klein fixed endpoint, multipart wire and full dossier; separate server-only credentials; no retry/fallback on quota/auth/network/malformed image; metadata usage with unknown cost; private logs; missing/invalid configuration (synthetic only).');
+    console.log('PASS: Cloudflare FLUX.2 klein fixed endpoint, multipart wire and short visual brief; separate server-only credentials; no retry/fallback on quota/auth/network/malformed image; metadata usage with unknown cost; private logs; missing/invalid configuration (synthetic only).');
   } finally {
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
     assert.ok(resolve(folder).startsWith(resolve(tmpdir()) + sep)); await rm(folder, { recursive: true, force: true });
