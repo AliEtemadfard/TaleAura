@@ -100,7 +100,7 @@ Common contracts: [product](product.md), [design](design.md), [architecture](arc
 
 ## Phase 4 — Progressive character and story memory
 
-**Separate confirmed amendment, implemented 2026-12-05:** generation of a library cover may use bounded text sampled from across the whole book, independent of K/V and with a spoiler notice. This is not Phase 4 progressive memory and its summary/artwork never feed that memory or companion. Prompt monitoring uses the separately requested private `.local/cover-debug.jsonl`; see [cover behavior](../README.md#ai-book-covers).
+**Separate confirmed amendment, implemented 2026-12-05:** generation of a library cover may use bounded text sampled from across the whole book, independent of K/V and with a spoiler notice. This is not Phase 4 progressive memory and its summary/artwork never feed that memory or companion. The 2026-12-06 provider amendment adds Cloudflare Workers AI FLUX.2 klein 4B on Workers Free, preserving NVIDIA dossier generation and explicit legacy NVIDIA image selection; account/token/live access remain NOT TESTED. See [setup](image-provider.md). Prompt monitoring uses the separately requested private `.local/cover-debug.jsonl`; see [cover behavior](../README.md#ai-book-covers).
 
 **Dependencies:** Phase 3 grounded companion, authorized evidence envelopes and shared invalidation; Phase 2 reliable sources.
 

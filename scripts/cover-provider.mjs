@@ -2,6 +2,7 @@ import { loadCover } from './load-companion.mjs';
 
 export const COVER_IMAGE_MODEL = 'black-forest-labs/flux.1-schnell';
 export const COVER_IMAGE_URL = 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell';
+export const CLOUDFLARE_IMAGE_MODEL = '@cf/black-forest-labs/flux-2-klein-4b';
 const CHAT_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
 export class CoverError extends Error { constructor(key, reason) { super(key); this.key = key; this.reason = reason; } }
 
@@ -59,23 +60,38 @@ export function decodeCoverImage(data) {
   if ((!png && !jpeg) || bytes.length < 24 || bytes.length > 9_000_000) throw new CoverError('coverInvalid');
   return { base64: text, mime: png ? 'image/png' : 'image/jpeg' };
 }
+export function decodeCloudflareImage(data) {
+  if (data?.success !== true || (Array.isArray(data.errors) && data.errors.length)) throw new CoverError('coverUnavailable', 'image_provider_error');
+  return decodeCoverImage({ artifacts: [{ base64: data.result?.image }] });
+}
 export async function createCoverProvider(config, dependencies, usage, dispatcher, debug) {
   const service = await loadCover();
-  const configured = config.provider === 'nvidia' && !!config.key?.trim() && !!config.imageKey?.trim();
+  // Preserve older NVIDIA-only configurations; new installations explicitly select Cloudflare.
+  const imageProvider = config.imageProvider || 'nvidia';
+  if (!['nvidia', 'cloudflare'].includes(imageProvider)) throw new Error('Choose cloudflare or nvidia for TALEAURA_IMAGE_PROVIDER');
+  const cloudflare = imageProvider === 'cloudflare';
+  const accountId = config.cloudflareAccountId?.trim() || '';
+  if (cloudflare && accountId && !/^[a-f0-9]{32}$/i.test(accountId)) throw new Error('Use a 32-character Cloudflare Account ID');
+  const imageKey = cloudflare ? config.cloudflareKey?.trim() : config.imageKey?.trim();
+  const imageModel = cloudflare ? CLOUDFLARE_IMAGE_MODEL : COVER_IMAGE_MODEL;
+  const imageUrl = cloudflare ? `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${imageModel}` : COVER_IMAGE_URL;
+  const configured = config.provider === 'nvidia' && !!config.key?.trim() && !!imageKey && (!cloudflare || !!accountId);
   const fetcher = dependencies.fetch || fetch;
   async function post(url, key, body, signal, attemptId, maxBytes, traceId, stage) {
     if (signal.aborted) throw new CoverError('coverStopped');
     let response;
+    const multipart = body instanceof FormData;
+    const provider = stage === 'image' ? imageProvider : 'nvidia';
     try { response = await fetcher(url, { method: 'POST', redirect: 'error', signal,
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${key}`, ...(traceId ? { 'X-Taleaura-Cover-Trace': traceId } : {}) }, body: JSON.stringify(body), ...(dispatcher ? { dispatcher } : {}) }); }
+      headers: { ...(!multipart ? { 'Content-Type': 'application/json' } : {}), Accept: 'application/json', Authorization: `Bearer ${key}`, ...(traceId ? { 'X-Taleaura-Cover-Trace': traceId } : {}) }, body: multipart ? body : JSON.stringify(body), ...(dispatcher ? { dispatcher } : {}) }); }
     catch {
       await debug?.write(traceId, 'provider.failed', { stage, category: signal.aborted ? 'aborted' : 'network' });
       throw new CoverError(signal.aborted ? 'coverStopped' : 'coverUnavailable');
     }
-    await debug?.write(traceId, 'provider.response', { stage, provider: 'nvidia', model: stage === 'image' ? COVER_IMAGE_MODEL : CHAT_MODEL, status: response.status, contentType: response.headers.get('content-type'), requestId: response.headers.get('x-request-id') });
-    await usage.response(attemptId, 'nvidia', response.status, null);
+    await debug?.write(traceId, 'provider.response', { stage, provider, model: stage === 'image' ? imageModel : CHAT_MODEL, status: response.status, contentType: response.headers.get('content-type'), requestId: response.headers.get('x-request-id') });
+    await usage.response(attemptId, provider, response.status, null);
     const data = await responseJson(response, maxBytes, debug, traceId, stage);
-    await usage.response(attemptId, 'nvidia', response.status, data);
+    await usage.response(attemptId, provider, response.status, data);
     return data;
   }
   return { configured, async run(input, signal, traceId) {
@@ -84,7 +100,7 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
     if (!configured) throw new CoverError('coverSetup');
     const attempt = async (purpose, model, work) => {
       if (signal.aborted) throw new CoverError('coverStopped');
-      const id = await usage.start({ traceId, attempt: purpose === 'cover_brief' ? 1 : 2, purpose, provider: 'nvidia', model });
+      const id = await usage.start({ traceId, attempt: purpose === 'cover_brief' ? 1 : 2, purpose, provider: purpose === 'cover_image' ? imageProvider : 'nvidia', model });
       try {
         const result = await work(id);
         if (signal.aborted) throw new CoverError('coverStopped');
@@ -121,16 +137,24 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
         throw error instanceof CoverError ? error : new CoverError('coverInvalid', reason);
       }
     });
-    const image = await attempt('cover_image', COVER_IMAGE_MODEL, async id => {
-      const body = { prompt: service.coverPrompt(brief), mode: 'base', image: null, steps: 4, width: 1024, height: 1024, samples: 1, cfg_scale: 0 };
-      await debug?.write(traceId, 'image.request', { provider: 'nvidia', model: COVER_IMAGE_MODEL, ...body });
-      const data = await post(COVER_IMAGE_URL, config.imageKey, body, signal, id, 12_500_000, traceId, 'image');
-      const decoded = decodeCoverImage(data);
-      await debug?.write(traceId, 'image.validated', { model: COVER_IMAGE_MODEL, mime: decoded.mime, encodedBytes: decoded.base64.length, width: 1024, height: 1024 });
+    const image = await attempt('cover_image', imageModel, async id => {
+      // FormData normalizes text line endings. Canonicalize first so the private
+      // prompt journal records the exact text the remote multipart parser sees.
+      const parameters = cloudflare ? { prompt: service.coverPrompt(brief).replace(/\r?\n/g, '\r\n'), width: 1024, height: 1024 }
+        : { prompt: service.coverPrompt(brief), mode: 'base', image: null, steps: 4, width: 1024, height: 1024, samples: 1, cfg_scale: 0 };
+      let body = parameters;
+      if (cloudflare) {
+        body = new FormData();
+        for (const [name, value] of Object.entries(parameters)) body.set(name, String(value));
+      }
+      await debug?.write(traceId, 'image.request', { provider: imageProvider, model: imageModel, encoding: cloudflare ? 'multipart/form-data' : 'application/json', ...parameters });
+      const data = await post(imageUrl, imageKey, body, signal, id, 12_500_000, traceId, 'image');
+      const decoded = cloudflare ? decodeCloudflareImage(data) : decodeCoverImage(data);
+      await debug?.write(traceId, 'image.validated', { model: imageModel, mime: decoded.mime, encodedBytes: decoded.base64.length, width: 1024, height: 1024 });
       return decoded;
     });
     // Neither raw upstream payloads nor private reasoning are ever forwarded.
-    await debug?.write(traceId, 'job.completed', { status: 'ready', coverage: request.coverage, model: COVER_IMAGE_MODEL });
-    return { identity: request.identity, brief, image, coverage: request.coverage, model: COVER_IMAGE_MODEL };
+    await debug?.write(traceId, 'job.completed', { status: 'ready', coverage: request.coverage, model: imageModel });
+    return { identity: request.identity, brief, image, coverage: request.coverage, model: imageModel };
   } };
 }

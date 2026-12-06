@@ -7,6 +7,7 @@ import { join, resolve, sep } from 'node:path';
 import { loadCover, loadCompanion } from './load-companion.mjs';
 import { createCompanionServer } from './companion-server.mjs';
 import { COVER_IMAGE_URL, decodeCoverImage } from './cover-provider.mjs';
+import { checkCloudflareCover } from './check-cover-cloudflare.mjs';
 
 const c = await loadCover(), chat = await loadCompanion();
 const identity = { documentId: 'original-cover-book', instanceId: 'instance-1', generationId: 'generation-1', jobId: 'cover-job-1' };
@@ -118,4 +119,5 @@ try {
   assert.ok(resolve(folder).startsWith(root)); await rm(folder, { recursive: true, force: true });
 }
 console.log('PASS: whole-book cover sampling/coverage and separate K-gated chat; permissive detailed cover dossier; fixed NVIDIA two-stage wire contract; private keys/reasoning; 422 field diagnostics redact raw values; no image after malformed top-level brief or quota; usage with unknown costs; exact local model prompts and response text logged with secrets/reasoning/image bytes excluded; local origin guard (synthetic only).');
+await checkCloudflareCover(request, brief, artifact, prompt);
 console.log('NOT TESTED: live provider/model quality, actual image decode/render, IndexedDB migration and browser cancellation/cross-tab interactions.');

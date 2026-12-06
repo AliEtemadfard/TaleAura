@@ -16,7 +16,8 @@
     "companion": "node scripts/companion-server.mjs",
     "check:companion": "node scripts/check-companion.mjs",
     "check:dev": "node scripts/check-dev.mjs",
-    "check:cover": "node scripts/check-cover.mjs"
+    "check:cover": "node scripts/check-cover.mjs",
+    "configure:images": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/configure-images.ps1"
   },
   "dependencies": {
     "@fontsource/vazirmatn": "5.3.0",

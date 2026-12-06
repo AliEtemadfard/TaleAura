@@ -71,9 +71,10 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
   if (config.proxy) {
     try { const proxy = new URL(config.proxy); proxySecrets.push(config.proxy, decodeURIComponent(proxy.username), decodeURIComponent(proxy.password)); } catch { /* Never log invalid proxy text. */ }
   }
-  const debug = await createDebugLog({ enabled: config.debug === true, directory: dependencies.debugDirectory, secrets: [config.key, config.imageKey, ...proxySecrets, ...(config.debugSecrets || [])] });
+  const secrets = [config.key, config.imageKey, config.cloudflareKey, ...proxySecrets, ...(config.debugSecrets || [])];
+  const debug = await createDebugLog({ enabled: config.debug === true, directory: dependencies.debugDirectory, secrets });
   const usage = await createUsageLog({ directory: dependencies.usageDirectory });
-  const coverDebug = await createCoverDebugLog({ directory: dependencies.coverDebugDirectory });
+  const coverDebug = await createCoverDebugLog({ directory: dependencies.coverDebugDirectory, secrets });
   const covers = await createCoverProvider({ ...config, provider: providerName }, dependencies, usage, dispatcher, coverDebug);
   const origins = new Set(['http://127.0.0.1:5173', 'http://localhost:5173', 'http://127.0.0.1:4173', 'http://localhost:4173']);
   const coverClientEvents = new Set(['client.image_decoded', 'client.cover_saved', 'client.cover_rendered', 'client.cover_failed']);
@@ -224,6 +225,9 @@ export async function createConfiguredCompanionServer() {
   const provider = process.env.TALEAURA_AI_PROVIDER || (process.env.TALEAURA_NVIDIA_API_KEY || process.env.NVIDIA_API_KEY ? 'nvidia' : process.env.TALEAURA_OLLAMA_MODEL ? 'ollama' : process.env.TALEAURA_OPENROUTER_API_KEY ? 'openrouter' : 'nvidia');
   return createCompanionServer({ provider, url: process.env.TALEAURA_OLLAMA_URL, proxy: process.env.TALEAURA_HTTPS_PROXY, debug: process.env.TALEAURA_DEBUG_LOG === '1',
     imageKey: process.env.TALEAURA_NVIDIA_IMAGE_API_KEY,
+    imageProvider: process.env.TALEAURA_IMAGE_PROVIDER,
+    cloudflareKey: process.env.TALEAURA_CLOUDFLARE_API_TOKEN,
+    cloudflareAccountId: process.env.TALEAURA_CLOUDFLARE_ACCOUNT_ID,
     debugSecrets: [process.env.TALEAURA_NVIDIA_API_KEY, process.env.NVIDIA_API_KEY, process.env.TALEAURA_OPENROUTER_API_KEY, process.env.TALEAURA_OLLAMA_API_KEY],
     model: provider === 'nvidia' ? process.env.TALEAURA_NVIDIA_MODEL : provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_MODEL : process.env.TALEAURA_OLLAMA_MODEL,
     key: provider === 'nvidia' ? process.env.TALEAURA_NVIDIA_API_KEY || process.env.NVIDIA_API_KEY : provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_API_KEY : process.env.TALEAURA_OLLAMA_API_KEY });
