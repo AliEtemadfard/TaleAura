@@ -28,7 +28,7 @@ export async function createUsageLog({ directory } = {}) {
       reportedCostUsd: Number(calls.reduce((sum, c) => sum + (c.cost.usd ?? 0), 0).toFixed(12)),
       unknownCostAttempts: calls.filter(c => c.cost.usd === null).length,
       missingUsageAttempts: calls.filter(c => c.usage.inputTokens === null || c.usage.outputTokens === null).length,
-      imagesRequested: calls.filter(c => c.purpose === 'cover_image').length,
+      imagesRequested: calls.filter(c => ['cover_image', 'scene_image'].includes(c.purpose)).length,
       imagesGeneratedReported: calls.reduce((sum, c) => sum + (c.imagesGenerated ?? 0), 0),
     };
     // Keep the last complete JSON readable even if writing is interrupted.
@@ -83,7 +83,7 @@ export async function createUsageLog({ directory } = {}) {
         const call = ledger.calls.find(c => c.id === id); if (!call) return;
         if (transport && call.transport === 'pending') call.transport = transport;
         if (validation) call.validation = validation;
-        if (imagesGenerated === 1 && call.purpose === 'cover_image') call.imagesGenerated = 1;
+        if (imagesGenerated === 1 && ['cover_image', 'scene_image'].includes(call.purpose)) call.imagesGenerated = 1;
       });
     },
     flush: () => queue,

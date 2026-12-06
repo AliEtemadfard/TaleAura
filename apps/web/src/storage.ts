@@ -1,6 +1,7 @@
 import { EXTRACTION_SCHEMA_VERSION, EXTRACTION_VERSION, type ExtractedPage, type ExtractionManifest } from './extraction';
 import { comparePosition, identityOf, rememberTurn, sameRequest, type Conversation, type RequestIdentity, type Snapshot, type Turn } from './companion';
 import { coverMatches, type CoverRecord, type CoverIdentity } from './cover';
+import { emptyScenes, eligibleScenes, sceneIdentityMatches, validateScenePlan, scenePrompt, type SceneLibrary, type SceneRequest, type SceneResult } from './scene';
 
 export type Zoom = 'width' | number;
 export type Position = { pdf_page_index: number; offset: number };
@@ -21,7 +22,7 @@ let connection: Promise<IDBDatabase> | undefined;
 function database(): Promise<IDBDatabase> {
   if (!connection) {
     connection = new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('ai-book', 4);
+      const request = indexedDB.open('ai-book', 5);
       let blocked = false;
       request.onupgradeneeded = () => {
         const db = request.result;
@@ -30,6 +31,7 @@ function database(): Promise<IDBDatabase> {
         if (!db.objectStoreNames.contains('preferences')) db.createObjectStore('preferences');
         if (!db.objectStoreNames.contains('conversations')) db.createObjectStore('conversations', { keyPath: 'documentId' });
         if (!db.objectStoreNames.contains('covers')) db.createObjectStore('covers', { keyPath: 'documentId' });
+        if (!db.objectStoreNames.contains('scenes')) db.createObjectStore('scenes', { keyPath: 'documentId' });
         if (!db.objectStoreNames.contains('extractions')) db.createObjectStore('extractions', { keyPath: 'documentId' });
         if (!db.objectStoreNames.contains('extractedPages')) {
           const pages = db.createObjectStore('extractedPages', { keyPath: ['documentId', 'generationId', 'pdfPageIndex'] });
@@ -85,10 +87,11 @@ export const addBook = (book: Book, pdf: Blob) => transaction<void>(['books', 'p
   tx.objectStore('books').add(book); tx.objectStore('pdfs').add(pdf, book.id);
   tx.objectStore('covers').put(queuedCover(book));
 });
-export const removeBook = (id: string) => transaction<void>(['books', 'pdfs', 'extractions', 'extractedPages', 'conversations', 'covers'], 'readwrite', tx => {
+export const removeBook = (id: string) => transaction<void>(['books', 'pdfs', 'extractions', 'extractedPages', 'conversations', 'covers', 'scenes'], 'readwrite', tx => {
   tx.objectStore('books').delete(id); tx.objectStore('pdfs').delete(id); tx.objectStore('extractions').delete(id);
   tx.objectStore('conversations').delete(id);
   tx.objectStore('covers').delete(id);
+  tx.objectStore('scenes').delete(id);
   deleteExtractedPages(tx, id);
 }).then(() => notifyCompanion());
 export const saveView = (id: string, V: View) => transaction<Book>(['books'], 'readwrite', (tx, done) => {
@@ -119,7 +122,7 @@ function deleteExtractedPages(tx: IDBTransaction, id: string) {
 
 export type ExtractionMode = 'resume' | 'retry' | 'regenerate';
 export const beginExtraction = (book: Book, pdfjsVersion: string, mode: ExtractionMode) =>
-  transaction<ExtractionManifest | undefined>(['books', 'extractions', 'extractedPages', 'conversations', 'covers'], 'readwrite', (tx, done) => {
+  transaction<ExtractionManifest | undefined>(['books', 'extractions', 'extractedPages', 'conversations', 'covers', 'scenes'], 'readwrite', (tx, done) => {
     const books = tx.objectStore('books'), manifests = tx.objectStore('extractions');
     const request = books.get(book.id);
     request.onsuccess = () => {
@@ -138,6 +141,7 @@ export const beginExtraction = (book: Book, pdfjsVersion: string, mode: Extracti
         } else {
           deleteExtractedPages(tx, book.id);
           tx.objectStore('conversations').delete(book.id);
+          tx.objectStore('scenes').delete(book.id);
           const cover = tx.objectStore('covers').get(book.id);
           cover.onsuccess = () => {
             const previousCover: CoverRecord | undefined = cover.result;
@@ -257,7 +261,7 @@ export function getCompanionSnapshot(book: Book) {
   });
 }
 export function setBoundary(book: Book, targetPageEnd: number, correction: boolean) {
-  return transaction<Book | undefined>(['books'], 'readwrite', (tx, done) => {
+  return transaction<Book | undefined>(['books', 'scenes'], 'readwrite', (tx, done) => {
     const store = tx.objectStore('books'), request = store.get(book.id);
     request.onsuccess = () => {
       const latest: Book | undefined = request.result;
@@ -269,7 +273,19 @@ export function setBoundary(book: Book, targetPageEnd: number, correction: boole
       const updated: Book = { ...latest, reading: { ...latest.reading, K,
         F: comparePosition(K, latest.reading.F) > 0 ? K : latest.reading.F,
         boundary_generation: undefined, boundary_revision: latest.reading.boundary_revision + 1 } };
-      store.put(updated); done(updated);
+      store.put(updated);
+      // Correction permanently drops later visual anchors/assets. Re-extending
+      // K cannot silently revive a discarded future description.
+      const scenes = tx.objectStore('scenes').get(book.id);
+      scenes.onsuccess = () => {
+        const library: SceneLibrary | undefined = scenes.result;
+        if (library) {
+          const current = { documentId: book.id, instanceId: book.instanceId, generationId: library.generationId, boundary: K,
+            boundaryRevision: updated.reading.boundary_revision, conversationEpoch: library.epoch };
+          tx.objectStore('scenes').put({ ...eligibleScenes(library, current), revision: library.revision + 1, lease: undefined });
+        }
+        done(updated);
+      };
     };
   }).then(value => { notifyCompanion(); return value; });
 }
@@ -284,13 +300,76 @@ export function saveChatTurn(book: Book, turn: Turn) {
   }).then(value => { notifyCompanion(); return value; });
 }
 export function clearConversation(book: Book) {
-  return transaction<void>(['books', 'conversations'], 'readwrite', (tx, done) => {
+  return transaction<void>(['books', 'conversations', 'scenes'], 'readwrite', (tx, done) => {
     const request = tx.objectStore('books').get(book.id);
     request.onsuccess = () => {
       if (request.result?.instanceId !== book.instanceId) { tx.abort(); return; }
       tx.objectStore('conversations').put({ documentId: book.id, instanceId: book.instanceId, epoch: crypto.randomUUID(), turns: [] }); done();
+      tx.objectStore('scenes').delete(book.id);
     };
   }).then(() => notifyCompanion());
+}
+
+// K-gated visual continuity is separate from whole-book covers and chat text.
+function readScenes(tx: IDBTransaction, book: Book, done: (value: { snapshot: Snapshot; library: SceneLibrary } | undefined) => void) {
+  readChatState(tx, book.id, book.instanceId, snapshot => {
+    if (!snapshot) { done(undefined); return; }
+    const lookup = tx.objectStore('scenes').get(book.id);
+    lookup.onsuccess = () => {
+      const saved: SceneLibrary | undefined = lookup.result;
+      const library = saved?.instanceId === book.instanceId && saved.generationId === snapshot.generationId && saved.epoch === snapshot.conversation.epoch ? saved : emptyScenes(snapshot);
+      done({ snapshot, library });
+    };
+  });
+}
+export function getSceneState(book: Book, pageIndex = book.reading.V.pdf_page_index) {
+  return transaction<{ snapshot: Snapshot; library: SceneLibrary } | undefined>(['books', 'extractions', 'conversations', 'scenes'], 'readwrite', (tx, done) => readScenes(tx, book, value => {
+    done(value ? { ...value, library: eligibleScenes(value.library, identityOf(value.snapshot, pageIndex)) } : undefined);
+  }));
+}
+export function claimScene(book: Book, request: SceneRequest) {
+  return transaction<boolean>(['books', 'extractions', 'conversations', 'scenes'], 'readwrite', (tx, done) => readScenes(tx, book, value => {
+    if (!value || !sceneIdentityMatches(identityOf(value.snapshot, request.pageIndex), request.identity) || value.library.revision !== request.libraryRevision ||
+      (value.library.lease && value.library.lease.until > Date.now() && value.library.lease.jobId !== request.jobId)) { done(false); return; }
+    // An explicit new request on an earlier page starts from only that page's
+    // eligible catalog. Keep a future description from colliding with a newly
+    // introduced earlier version of the same identity. Navigation alone never
+    // deletes anything; existing eligible cached visits need no new claim.
+    tx.objectStore('scenes').put({ ...eligibleScenes(value.library, request.identity), lease: { jobId: request.jobId, until: Date.now() + 210000 } }); done(true);
+  })).then(ok => { if (ok) notifyCompanion(); return ok; });
+}
+export function releaseScene(book: Book, jobId: string) {
+  return transaction<void>(['books', 'extractions', 'conversations', 'scenes'], 'readwrite', (tx, done) => readScenes(tx, book, value => {
+    if (value?.library.lease?.jobId === jobId) tx.objectStore('scenes').put({ ...value.library, lease: undefined });
+    done();
+  }));
+}
+export function saveSceneResult(book: Book, request: SceneRequest, result: SceneResult, image?: Blob) {
+  const plan = validateScenePlan(result.plan, request);
+  if (!sceneIdentityMatches(request.identity, result.identity) || result.pageIndex !== request.pageIndex || result.jobId !== request.jobId || result.libraryRevision !== request.libraryRevision ||
+    (plan.decision === 'generate' && (!image || result.prompt !== scenePrompt(plan, request)))) throw new Error('sceneInvalid');
+  return transaction<boolean>(['books', 'extractions', 'conversations', 'scenes'], 'readwrite', (tx, done) => readScenes(tx, book, value => {
+    if (!value || !sceneIdentityMatches(identityOf(value.snapshot, request.pageIndex), request.identity) || value.snapshot.book.reading.V.pdf_page_index !== request.pageIndex ||
+      value.library.revision !== request.libraryRevision || value.library.lease?.jobId !== request.jobId || value.library.lease.until < Date.now()) { done(false); return; }
+    const { library } = value, envelope = { identity: request.identity, pageIndex: request.pageIndex };
+    const entities = [...library.entities, ...plan.entities.map(e => ({ ...e, envelope, source: request.sources.find(s => s.id === e.sourceId)! }))];
+    if (entities.length > 120) { done(false); return; }
+    const assets = [...library.assets];
+    if (plan.decision === 'reuse' && !assets.some(a => a.id === plan.reuseId)) { done(false); return; }
+    if (plan.decision === 'generate') assets.push({ id: request.jobId, envelope, label: plan.label, description: plan.description,
+      prompt: result.prompt!, entityIds: plan.entityIds, sources: request.sources, image: image!, model: result.model!, createdAt: Date.now() });
+    // Bound private storage, retaining first visual anchors for the book.
+    const retained = assets.slice(-24), ids = new Set(retained.map(a => a.id));
+    const visit = { envelope, decision: plan.decision, assetId: plan.decision === 'generate' ? request.jobId : plan.reuseId, createdAt: Date.now() };
+    const visits = [...library.visits, visit].filter(v => !v.assetId || ids.has(v.assetId)).slice(-240);
+    tx.objectStore('scenes').put({ ...library, entities, assets: retained, visits, lease: undefined, revision: library.revision + 1 }); done(true);
+  })).then(ok => { if (ok) notifyCompanion(); return ok; });
+}
+export function clearScenes(book: Book) {
+  return transaction<void>(['books', 'extractions', 'conversations', 'scenes'], 'readwrite', (tx, done) => readScenes(tx, book, value => {
+    if (value) tx.objectStore('scenes').put({ ...emptyScenes(value.snapshot), revision: value.library.revision + 1 });
+    done();
+  })).then(() => notifyCompanion());
 }
 
 // Cover-only whole-book store. Deliberately separate from K-gated chat/memory.

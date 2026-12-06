@@ -8,6 +8,8 @@ Source: [AliEtemadfard/TaleAura](https://github.com/AliEtemadfard/TaleAura), bra
 
 ## Reading workspace
 
+**Implemented scene amendment (2026-12-06):** **Story atmosphere** opens an optional gallery; **Show the atmosphere of this page** asks Nemotron whether to create a scene, reuse a previous illustration or show no scene. Only confirmed text through the viewed page is used. Local source-backed first descriptions preserve character/place art direction; exact face consistency is not guaranteed. Image costs/outcomes and a clearly labeled local Cloudflare allowance estimate are in ignored `.local/image-usage.json` and the gallery's usage details. Actual unreported cost/account balance remains unknown. See [scene usage, privacy and limitations](docs/reading-scenes.md). Restart your existing npm/relay session to load the new endpoints. **NOT TESTED:** live scene quality and browser behavior.
+
 **Implemented UI redesign (2026-12-05):** a quiet cover-grid library with search/sorting and a continue-reading card; compact original-PDF navigation; and a companion that opens from the spark button beside the page controls. On wide screens it sits beside the book; on smaller screens it opens below it. The text icon opens source inspection. Reading-range settings and privacy/memory details appear on demand, with the selected service and excerpt-sharing disclosure visible in the companion. Ctrl/Command+Enter sends, ordinary Enter adds a newline, and Stop cancels a pending answer. Neutral decorative covers remain the fallback; the separately authorized [AI cover feature](#ai-book-covers) adds genuine generated artwork when configured. [Design and limits](docs/design.md#reader-first-redesign-implemented-2026-12-05).
 
 **Verified:** production build, original extraction fixture and synthetic companion/provider checks. **NOT TESTED:** actual browser appearance, interactions, focus, RTL/LTR, responsive layout and browser storage. The existing manually started npm session is left running for the user to restart if needed.
@@ -27,6 +29,8 @@ npm run dev
 npm run build
 npm run preview
 ```
+
+`npm run check:scenes` runs synthetic scene/provider/usage and storage-guard checks without live inference or personal books. It complements `check:cover`, `check:companion`, `check:extraction` and `check:dev`; it does not verify browser storage or rendering.
 
 Preview uses `http://127.0.0.1:4173/` and the same automatic relay startup. Keep the same host/port for your library: IndexedDB is origin-specific. Build includes type checking. Dev/build pre-scripts prepare local PDF.js worker resources and license notices. Reading/extraction need no model or key.
 

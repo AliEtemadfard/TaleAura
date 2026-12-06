@@ -389,3 +389,70 @@ summary::-webkit-details-marker { display: none; }
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
   button:not(:disabled):active { transform: none; }
 }
+
+/* A quiet, self-contained gallery beside the original PDF. */
+.with-scene .reader-workspace { grid-template-columns: minmax(0,1fr) minmax(350px,440px); }
+.scene-launcher { font-size: .8rem; gap: 7px; }
+.scene-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid #40594e; border-radius: 18px; color: #f0efe2; background: radial-gradient(ellipse at 85% 0%,#314b40 0%,#1c3028 45%,#15271f 100%); box-shadow: 0 12px 40px #19322512; }
+.scene-panel[hidden] { display: none; }
+.scene-panel:focus { outline: none; }
+.scene-panel:focus-visible { outline: 2px solid #bccea2; outline-offset: 3px; }
+.scene-header { display: flex; align-items: center; gap: 12px; padding: 21px 22px 18px; border-bottom: 1px solid #ffffff15; }
+.scene-header h2 { margin: 3px 0 0; font-size: 1.15rem; color: #f5f2e4; }
+.scene-header>.icon-button { margin-inline-start: auto; color: #d3ddcd; }
+.scene-emblem { display: grid; place-items: center; width: 46px; height: 46px; flex-shrink: 0; border-radius: 50%; border: 1px solid #c5d6ab35; background: #d4e5ac0c; color: #d9e3b5; }
+.scene-kicker { font-size: .67rem; letter-spacing: .03em; color: #b6c8b7; }
+.scene-scroll { overflow: auto; padding: 20px; scrollbar-color: #667e6e transparent; overscroll-behavior: contain; }
+.scene-page-label { display: flex; align-items: center; gap: 7px; color: #bfcebb; font-size: .72rem; margin-bottom: 17px; }
+.scene-dot { width: 5px; height: 5px; border-radius: 50%; background: #d6d5aa; }
+.scene-figure { margin: 0; }
+.scene-picture { position: relative; display: block; width: 100%; aspect-ratio: 1; padding: 0; overflow: hidden; border-radius: 11px; border: 1px solid #e8ecc22c; background: #102019; box-shadow: 0 8px 26px #0004; }
+button.scene-picture { cursor: zoom-in; }
+.scene-picture img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.scene-expand { position: absolute; inset-inline-end: 10px; bottom: 10px; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #13261ed9; color: #fff; }
+.scene-figure figcaption { padding: 18px 2px 6px; }
+.scene-figure h3 { margin: 7px 0; font-size: 1.05rem; font-weight: 500; line-height: 1.9; }
+.scene-provenance { display: inline-block; font-size: .65rem; color: #d6dbb6; border: 1px solid #d6dbb62c; border-radius: 20px; padding: 3px 9px; }
+.scene-empty { text-align: center; padding: 24px 12px 10px; }
+.scene-window { position: relative; width: 145px; height: 170px; margin: 0 auto 28px; border-radius: 80px 80px 8px 8px; overflow: hidden; background: linear-gradient(160deg,#d3d5a91b,#657c6226 55%,#a1a88810); border: 1px solid #dce5b52b; display: grid; place-items: center; color: #dfdfaf; box-shadow: inset 0 0 35px #0e201f60,0 0 55px #b4c39f08; }
+.scene-window::before,.scene-window::after { content: ''; position: absolute; height: 100%; width: 1px; background: #dce5b522; left: 50%; }
+.scene-window::after { height: 1px; width: 100%; left: 0; top: 55%; }
+.scene-window>svg { position: relative; z-index: 1; filter: drop-shadow(0 0 15px #e1dda260); }
+.scene-empty h3 { font-weight: 500; font-size: 1.05rem; line-height: 1.9; }
+.scene-empty p,.scene-muted,.scene-fidelity { font-size: .75rem; line-height: 1.95; color: #bdc9b9; }
+.scene-main-action { display: flex; justify-content: center; margin: 19px 0 13px; }
+.scene-panel .primary-button { background: #d5dfbe; color: #1c3325; box-shadow: 0 4px 16px #0b1c2440; }
+.scene-panel .primary-button:hover:not(:disabled) { background: #e6ebd5; }
+.scene-panel .quiet-button { background: #ffffff0b; border-color: #ffffff36; color: #eceddf; }
+.scene-panel .text-button,.scene-panel a { color: #d4dfbc; font-size: .75rem; }
+.scene-panel .text-button { padding-inline: 5px; }
+.scene-panel button:focus-visible,.scene-panel summary:focus-visible,.scene-panel a:focus-visible { outline: 2px solid #e2e8c7; outline-offset: 3px; }
+.scene-error,.scene-boundary { border: 1px solid #c7b49250; background: #e5bf790c; border-radius: 10px; padding: 12px; font-size: .78rem; line-height: 1.9; color: #f2dfbb; }
+.scene-details { border-top: 1px solid #ffffff1a; padding: 14px 0; font-size: .75rem; color: #becdbb; line-height: 1.9; }
+.scene-details summary { color: #e0e5d3; cursor: pointer; }
+.scene-details p { margin-block: 10px; overflow-wrap: anywhere; }
+.scene-source-list { display: flex; gap: 8px; flex-wrap: wrap; }
+.scene-entity { border-inline-start: 2px solid #d2dfac40; padding-inline-start: 12px; margin: 15px 0; }
+.scene-entity p { font-family: inherit; font-size: .72rem; }
+.scene-dialog { border: 1px solid #ffffff35; border-radius: 16px; background: #15271f; color: #eeeede; padding: 18px; max-width: min(94vw,850px); max-height: 94dvh; }
+.scene-dialog::backdrop { background: #07180de8; backdrop-filter: blur(7px); }
+.scene-dialog>.icon-button { display: flex; margin-inline-start: auto; color: #eeeede; margin-bottom: 10px; }
+.scene-dialog .scene-picture { width: min(75dvh,80vw,780px); }
+.scene-dialog>p { font-size: .78rem; line-height: 1.9; max-width: 75dvh; }
+.scene-pending .scene-window>svg { animation: scene-breathe 2.5s ease-in-out infinite; }
+@keyframes scene-breathe { 50% { opacity: .4; } }
+@media (max-width: 1050px) {
+  .with-scene.reader-main { height: auto; }
+  .with-scene .reader-workspace { display: flex; flex-direction: column; flex: none; }
+  .with-scene .reading-column { flex: none; height: max(340px,52dvh); }
+  .scene-panel { min-height: 540px; max-height: 88dvh; }
+  .scene-figure,.scene-empty { max-width: 460px; margin-inline: auto; }
+}
+@media (max-width: 600px) {
+  .scene-launcher { padding: 8px; }
+  .scene-launcher span { font-size: .7rem; }
+  .scene-header { padding: 16px; }
+  .scene-scroll { padding: 16px; }
+  .scene-dialog { padding: 12px; }
+}
+@media (prefers-reduced-motion: reduce) { .scene-pending .scene-window>svg { animation: none; } }

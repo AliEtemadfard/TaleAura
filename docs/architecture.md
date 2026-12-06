@@ -6,6 +6,8 @@ Status: **Phase 3 local grounded companion implemented, 2026-12-02**. React/Type
 
 ## Implemented components
 
+**Implemented amendment, 2026-12-06:** [on-demand scenes](reading-scenes.md) add `scene.ts` / `ScenePanel.tsx`, IndexedDB v5 `scenes`, guarded visual leases/commits/purging, `POST /api/companion/scene` and metadata-only `GET /api/companion/image-usage`. The existing two-stage adapter is shared with covers, while source selection, visual memory and content-log permissions stay separate. `scripts/image-usage.mjs` stores ignored usage/outcome/rate estimates with account-scoped hashes and unknown actual charges. The [scene contract](reading-scenes.md) specifies budgets, source/identity gates and **NOT TESTED** browser/live limitations. Historical v3/v4 sections below describe prior migrations; current schema version is 5.
+
 | Component | Responsibility |
 | --- | --- |
 | `App.tsx` | Local library, import/remove, preferences, stable SHA-256 document identity and saved viewing position |

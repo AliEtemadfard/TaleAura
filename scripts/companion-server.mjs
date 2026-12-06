@@ -131,8 +131,16 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     // Host checking blocks DNS rebinding; Origin + JSON blocks cross-site POSTs.
     if (!/^((127\.0\.0\.1)|(localhost)):\d+$/.test(req.headers.host || '')) return send(403, { error: 'chatUnavailable' });
     if (req.url === '/api/companion/status' && req.method === 'GET') return send(200, { service: 'taleaura-companion', configured, provider: providerName, coversConfigured: covers.configured, ...(debug.requested ? { debugLog: debug.status() } : {}) });
-    if (!['/api/companion/ask', '/api/companion/debug', '/api/companion/cover', '/api/companion/cover-debug'].includes(req.url) || req.method !== 'POST') return send(404, { error: 'chatUnavailable' });
+    if (req.url === '/api/companion/image-usage' && req.method === 'GET') return send(200, covers.imageUsage.summary());
+    if (!['/api/companion/ask', '/api/companion/debug', '/api/companion/cover', '/api/companion/scene', '/api/companion/image-outcome', '/api/companion/cover-debug'].includes(req.url) || req.method !== 'POST') return send(404, { error: 'chatUnavailable' });
     if (!origins.has(req.headers.origin) || req.headers['content-type'] !== 'application/json') return send(403, { error: 'chatUnavailable' });
+    if (req.url === '/api/companion/image-outcome') {
+      try {
+        const report = await readJson(req, 1000);
+        if (!report || !DEBUG_ID.test(report.traceId || '') || !['decoded', 'saved', 'rendered', 'discarded', 'failed'].includes(report.event) || Object.keys(report).some(k => !['traceId', 'event'].includes(k))) return send(400, { error: 'chatInvalidRequest' });
+        await covers.imageUsage.client(report.traceId, report.event); return send(200, { saved: covers.imageUsage.summary().status === 'enabled' });
+      } catch { return send(400, { error: 'chatInvalidRequest' }); }
+    }
     if (req.url === '/api/companion/debug') {
       if (!debug.requested) return send(404, { error: 'chatUnavailable' });
       try {
@@ -151,24 +159,36 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
           if (!coverErrors.has(error) || Object.keys(report.data).some(key => key !== 'error')) return send(400, { error: 'chatInvalidRequest' });
         } else if (!['image/png', 'image/jpeg'].includes(mime) || width !== 1024 || height !== 1024 || Object.keys(report.data).some(key => !['mime', 'width', 'height'].includes(key))) return send(400, { error: 'chatInvalidRequest' });
         await coverDebug.write(report.traceId, report.event, report.data);
+        await covers.imageUsage.client(report.traceId, ({ 'client.image_decoded': 'decoded', 'client.cover_saved': 'saved', 'client.cover_rendered': 'rendered', 'client.cover_failed': 'failed' })[report.event]);
         return send(coverDebug.status() === 'enabled' ? 200 : 503, { saved: coverDebug.status() === 'enabled' });
       } catch { return send(400, { error: 'chatInvalidRequest' }); }
     }
     const isCover = req.url === '/api/companion/cover';
-    if (isCover ? !covers.configured : !configured) return send(503, { error: isCover ? 'coverSetup' : 'chatSetup' });
+    const isScene = req.url === '/api/companion/scene';
+    const isMedia = isCover || isScene;
+    if (isMedia ? !covers.configured : !configured) return send(503, { error: isMedia ? 'coverSetup' : 'chatSetup' });
     if (busy) return send(429, { error: 'chatBusy' });
     busy = true;
     const clientId = req.headers['x-taleaura-debug-id'];
     const traceId = typeof clientId === 'string' && DEBUG_ID.test(clientId) ? clientId : randomUUID();
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), isCover ? 180_000 : 90_000);
+    const timeout = setTimeout(() => controller.abort(), isMedia ? 180_000 : 90_000);
     const disconnected = () => { if (!res.writableEnded) controller.abort(); };
     res.on('close', disconnected);
     let attempt = 0, attemptId;
     try {
+      if (isScene) {
+        const input = await readJson(req, 250_000);
+        if (input?.purpose !== 'reading_scene') throw new CoverError('sceneInvalid');
+        // Scene context never enters the whole-book cover prompt journal.
+        const result = await covers.run(input, controller.signal, traceId);
+        if (!controller.signal.aborted) send(200, result);
+        return;
+      }
       if (isCover) {
         // Full-book cover data stays out of companion debug/history/memory.
         const input = await readJson(req, 400_000);
+        if (input?.purpose !== 'whole_book_cover') throw new CoverError('coverInvalid');
         const coverId = req.headers['x-taleaura-cover-trace'];
         const coverTrace = typeof coverId === 'string' && DEBUG_ID.test(coverId) ? coverId : traceId;
         await coverDebug.write(coverTrace, 'job.started', { model: 'nvidia/nemotron-3.5-super-vl-120b-a12b', imageModel: 'black-forest-labs/flux.1-schnell', coverage: input?.coverage });
@@ -201,6 +221,10 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
       await debug.write(traceId, 'relay.response', { status: 200, identity: request.identity, answer });
       send(200, { identity: request.identity, answer });
     } catch (error) {
+      if (isScene) {
+        const key = controller.signal.aborted ? 'chatTimeout' : error instanceof CoverError ? error.key === 'coverInvalid' ? 'sceneInvalid' : error.key : 'sceneInvalid';
+        send(key === 'sceneInvalid' ? 400 : 502, { error: key }); return;
+      }
       if (isCover) {
         const key = controller.signal.aborted ? 'chatTimeout' : error instanceof CoverError ? error.key : 'coverUnavailable';
         const coverId = req.headers['x-taleaura-cover-trace'];
@@ -215,7 +239,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
       send(key === 'chatInvalidRequest' ? 400 : 502, { error: key, ...(key === 'chatInvalidAnswer' ? { reason: error.reason || 'schema' } : {}) });
     } finally { clearTimeout(timeout); res.off('close', disconnected); busy = false; }
   });
-  server.once('close', () => { void dispatcher?.destroy().catch(() => {}); void debug.flush(); void usage.flush(); void coverDebug.flush(); });
+  server.once('close', () => { void dispatcher?.destroy().catch(() => {}); void debug.flush(); void usage.flush(); void coverDebug.flush(); void covers.imageUsage.flush(); });
   return server;
 }
 

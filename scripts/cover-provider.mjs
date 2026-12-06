@@ -1,4 +1,5 @@
-import { loadCover } from './load-companion.mjs';
+import { loadCover, loadScene } from './load-companion.mjs';
+import { createImageUsageLog } from './image-usage.mjs';
 
 export const COVER_IMAGE_MODEL = 'black-forest-labs/flux.1-schnell';
 export const COVER_IMAGE_URL = 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell';
@@ -66,6 +67,7 @@ export function decodeCloudflareImage(data) {
 }
 export async function createCoverProvider(config, dependencies, usage, dispatcher, debug) {
   const service = await loadCover();
+  const scenes = await loadScene();
   // Preserve older NVIDIA-only configurations; new installations explicitly select Cloudflare.
   const imageProvider = config.imageProvider || 'nvidia';
   if (!['nvidia', 'cloudflare'].includes(imageProvider)) throw new Error('Choose cloudflare or nvidia for TALEAURA_IMAGE_PROVIDER');
@@ -74,10 +76,11 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
   if (cloudflare && accountId && !/^[a-f0-9]{32}$/i.test(accountId)) throw new Error('Use a 32-character Cloudflare Account ID');
   const imageKey = cloudflare ? config.cloudflareKey?.trim() : config.imageKey?.trim();
   const imageModel = cloudflare ? CLOUDFLARE_IMAGE_MODEL : COVER_IMAGE_MODEL;
+  const imageUsage = await createImageUsageLog({ directory: dependencies.usageDirectory, provider: imageProvider, accountId });
   const imageUrl = cloudflare ? `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${imageModel}` : COVER_IMAGE_URL;
   const configured = config.provider === 'nvidia' && !!config.key?.trim() && !!imageKey && (!cloudflare || !!accountId);
   const fetcher = dependencies.fetch || fetch;
-  async function post(url, key, body, signal, attemptId, maxBytes, traceId, stage) {
+  async function post(url, key, body, signal, attemptId, maxBytes, traceId, stage, onResponse) {
     if (signal.aborted) throw new CoverError('coverStopped');
     let response;
     const multipart = body instanceof FormData;
@@ -89,72 +92,96 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
       throw new CoverError(signal.aborted ? 'coverStopped' : 'coverUnavailable');
     }
     await debug?.write(traceId, 'provider.response', { stage, provider, model: stage === 'image' ? imageModel : CHAT_MODEL, status: response.status, contentType: response.headers.get('content-type'), requestId: response.headers.get('x-request-id') });
+    await onResponse?.(response.status);
     await usage.response(attemptId, provider, response.status, null);
-    const data = await responseJson(response, maxBytes, debug, traceId, stage);
+    let data;
+    try { data = await responseJson(response, maxBytes, debug, traceId, stage); }
+    catch (error) { error.httpStatus = response.status; throw error; }
     await usage.response(attemptId, provider, response.status, data);
     return data;
   }
-  return { configured, async run(input, signal, traceId) {
+  return { configured, imageUsage, async run(input, signal, traceId) {
+    const scene = input?.purpose === 'reading_scene';
+    const journal = scene ? undefined : debug;
     let request;
-    try { request = service.validateCoverRequest(input); } catch { throw new CoverError('coverInvalid'); }
+    try { request = scene ? scenes.validateSceneRequest(input) : service.validateCoverRequest(input); } catch { throw new CoverError(scene ? 'sceneInvalid' : 'coverInvalid'); }
     if (!configured) throw new CoverError('coverSetup');
     const attempt = async (purpose, model, work) => {
       if (signal.aborted) throw new CoverError('coverStopped');
-      const id = await usage.start({ traceId, attempt: purpose === 'cover_brief' ? 1 : 2, purpose, provider: purpose === 'cover_image' ? imageProvider : 'nvidia', model });
+      const isImage = purpose.endsWith('_image');
+      const id = await usage.start({ traceId, attempt: isImage ? 2 : 1, purpose, provider: isImage ? imageProvider : 'nvidia', model });
       try {
         const result = await work(id);
         if (signal.aborted) throw new CoverError('coverStopped');
-        await usage.finish(id, { validation: 'accepted', ...(purpose === 'cover_image' ? { imagesGenerated: 1 } : {}) });
+        await usage.finish(id, { validation: 'accepted', ...(isImage ? { imagesGenerated: 1 } : {}) });
         return result;
       } catch (error) {
         await usage.finish(id, { transport: signal.aborted ? 'aborted' : 'failed', validation: error?.reason || (error?.key === 'coverInvalid' ? 'rejected_cover' : 'not_validated') }); throw error;
       }
     };
-    const brief = await attempt('cover_brief', CHAT_MODEL, async id => {
+    const brief = await attempt(scene ? 'scene_plan' : 'cover_brief', CHAT_MODEL, async id => {
       const shape = { type: 'string' };
       const fields = Object.keys(service.COVER_BRIEF_LIMITS);
-      const body = { model: CHAT_MODEL, messages: service.coverMessages(request), stream: false, max_tokens: 3000, temperature: 0.2, chat_template_kwargs: { enable_thinking: false },
-        response_format: { type: 'json_schema', json_schema: { name: 'cover_brief', strict: true, schema: { type: 'object', additionalProperties: false,
+      const body = { model: CHAT_MODEL, messages: scene ? scenes.sceneMessages(request) : service.coverMessages(request), stream: false, max_tokens: scene ? 2400 : 3000, temperature: 0.2, chat_template_kwargs: { enable_thinking: false },
+        response_format: scene ? scenes.sceneResponseFormat() : { type: 'json_schema', json_schema: { name: 'cover_brief', strict: true, schema: { type: 'object', additionalProperties: false,
           required: fields, properties: Object.fromEntries(fields.map(field => [field, shape])) } } } };
-      await debug?.write(traceId, 'brief.request', { provider: 'nvidia', model: CHAT_MODEL, messages: body.messages, sourceCount: request.sources.length, coverage: request.coverage,
+      await journal?.write(traceId, 'brief.request', { provider: 'nvidia', model: CHAT_MODEL, messages: body.messages, sourceCount: request.sources.length, coverage: request.coverage,
         parameters: { stream: body.stream, maxOutputTokens: body.max_tokens, temperature: body.temperature, chatTemplate: body.chat_template_kwargs, responseFormat: body.response_format } });
       const data = await post('https://integrate.api.nvidia.com/v1/chat/completions', config.key, body, signal, id, 64_000, traceId, 'brief');
       const finishReason = data.choices?.[0]?.finish_reason;
       const content = data.choices?.[0]?.message?.content;
-      await debug?.write(traceId, 'brief.response_text', { finishReason: finishReason || null, content: typeof content === 'string' ? content : null, contentType: typeof content });
-      if (finishReason === 'length') { await debug?.write(traceId, 'brief.rejected', { reason: 'brief_truncated' }); throw new CoverError('coverInvalid', 'brief_truncated'); }
+      await journal?.write(traceId, 'brief.response_text', { finishReason: finishReason || null, content: typeof content === 'string' ? content : null, contentType: typeof content });
+      if (finishReason === 'length') { await journal?.write(traceId, 'brief.rejected', { reason: 'brief_truncated' }); throw new CoverError('coverInvalid', 'brief_truncated'); }
       try {
         let parsed;
         try { parsed = JSON.parse(content); }
         catch { throw new CoverError('coverInvalid', typeof content === 'string' ? 'brief_json_invalid' : 'brief_content_missing'); }
-        const validated = service.validateCoverBrief(parsed, request);
-        await debug?.write(traceId, 'brief.validated', validated);
+        const validated = scene ? scenes.validateScenePlan(parsed, request) : service.validateCoverBrief(parsed, request);
+        await journal?.write(traceId, 'brief.validated', validated);
         return validated;
       }
       catch (error) {
-        const reason = error?.reason || (error?.name === 'CoverBriefValidationError' ? error.message : 'brief_shape');
-        await debug?.write(traceId, 'brief.rejected', { reason });
+        const reason = error?.reason || (scene ? 'scene_plan_shape_or_sources' : error?.name === 'CoverBriefValidationError' ? error.message : 'brief_shape');
+        await journal?.write(traceId, 'brief.rejected', { reason });
         throw error instanceof CoverError ? error : new CoverError('coverInvalid', reason);
       }
     });
-    const image = await attempt('cover_image', imageModel, async id => {
+    const sceneResult = scene ? { identity: request.identity, pageIndex: request.pageIndex, jobId: request.jobId, libraryRevision: request.libraryRevision, plan: brief } : null;
+    if (scene && brief.decision !== 'generate') return sceneResult;
+    const prompt = scene ? scenes.scenePrompt(brief, request) : service.coverPrompt(brief);
+    const image = await attempt(scene ? 'scene_image' : 'cover_image', imageModel, async id => {
       // FormData normalizes text line endings. Canonicalize first so the private
       // prompt journal records the exact text the remote multipart parser sees.
-      const parameters = cloudflare ? { prompt: service.coverPrompt(brief).replace(/\r?\n/g, '\r\n'), width: 1024, height: 1024 }
-        : { prompt: service.coverPrompt(brief), mode: 'base', image: null, steps: 4, width: 1024, height: 1024, samples: 1, cfg_scale: 0 };
+      const parameters = cloudflare ? { prompt: prompt.replace(/\r?\n/g, '\r\n'), width: 1024, height: 1024 }
+        : { prompt, mode: 'base', image: null, steps: 4, width: 1024, height: 1024, samples: 1, cfg_scale: 0 };
       let body = parameters;
       if (cloudflare) {
         body = new FormData();
         for (const [name, value] of Object.entries(parameters)) body.set(name, String(value));
       }
-      await debug?.write(traceId, 'image.request', { provider: imageProvider, model: imageModel, encoding: cloudflare ? 'multipart/form-data' : 'application/json', ...parameters });
-      const data = await post(imageUrl, imageKey, body, signal, id, 12_500_000, traceId, 'image');
-      const decoded = cloudflare ? decodeCloudflareImage(data) : decodeCoverImage(data);
-      await debug?.write(traceId, 'image.validated', { model: imageModel, mime: decoded.mime, encodedBytes: decoded.base64.length, width: 1024, height: 1024 });
+      await journal?.write(traceId, 'image.request', { provider: imageProvider, model: imageModel, encoding: cloudflare ? 'multipart/form-data' : 'application/json', ...parameters });
+      if (signal.aborted) throw new CoverError('coverStopped');
+      const imageId = await imageUsage.start({ traceId, purpose: scene ? 'scene_image' : 'cover_image', model: imageModel, usageId: id });
+      let decoded, dispatched = false;
+      try {
+        if (signal.aborted) throw new CoverError('coverStopped');
+        // Record HTTP status even when decoding fails; unknown charges are never zero.
+        const trackedFetch = async () => {
+          dispatched = true;
+          return post(imageUrl, imageKey, body, signal, id, 12_500_000, traceId, 'image', status => imageUsage.response(imageId, status));
+        };
+        const data = await trackedFetch();
+        decoded = cloudflare ? decodeCloudflareImage(data) : decodeCoverImage(data);
+        await imageUsage.finish(imageId, 'provider_image_received', true);
+      } catch (error) {
+        await imageUsage.response(imageId, error?.httpStatus ?? null);
+        await imageUsage.finish(imageId, !dispatched ? 'cancelled_before_dispatch' : signal.aborted ? 'aborted_outcome_unknown' : 'failed_outcome_unknown', !dispatched ? false : null); throw error;
+      }
+      await journal?.write(traceId, 'image.validated', { model: imageModel, mime: decoded.mime, encodedBytes: decoded.base64.length, width: 1024, height: 1024 });
       return decoded;
     });
     // Neither raw upstream payloads nor private reasoning are ever forwarded.
-    await debug?.write(traceId, 'job.completed', { status: 'ready', coverage: request.coverage, model: imageModel });
-    return { identity: request.identity, brief, image, coverage: request.coverage, model: imageModel };
+    await journal?.write(traceId, 'job.completed', { status: 'ready', coverage: request.coverage, model: imageModel });
+    return scene ? { ...sceneResult, prompt, image, model: imageModel } : { identity: request.identity, brief, image, coverage: request.coverage, model: imageModel };
   } };
 }

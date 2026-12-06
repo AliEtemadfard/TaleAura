@@ -15,3 +15,9 @@ export async function loadCover() {
   const result = await transformWithEsbuild(source, 'cover.ts', { loader: 'ts', target: 'es2022' });
   return import(`data:text/javascript;base64,${Buffer.from(result.code).toString('base64')}`);
 }
+
+export async function loadScene() {
+  const source = await readFile(new URL('../apps/web/src/scene.ts', import.meta.url), 'utf8');
+  const result = await transformWithEsbuild(source, 'scene.ts', { loader: 'ts', target: 'es2022' });
+  return import(`data:text/javascript;base64,${Buffer.from(result.code).toString('base64')}`);
+}

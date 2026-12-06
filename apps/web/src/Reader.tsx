@@ -5,6 +5,7 @@ import { getPdf, type Book, type View, type Zoom } from './storage';
 import { loadPdf, ReaderError } from './pdf';
 import BookTextPanel from './BookTextPanel';
 import CompanionPanel from './CompanionPanel';
+import ScenePanel from './ScenePanel';
 import { Icon } from './Icons';
 import type { Selection } from './companion';
 
@@ -32,6 +33,8 @@ export default function Reader({ book, language, onBack, onView }: {
   const lastRenderedView = useRef<View | null>(null);
   const renderedScale = useRef(1);
   const [companionOpen, setCompanionOpen] = useState(false);
+  const [sceneOpen, setSceneOpen] = useState(false);
+  const sceneButton = useRef<HTMLButtonElement>(null);
   const [textOpen, setTextOpen] = useState(false);
   const launcherRef = useRef<HTMLButtonElement>(null);
   const textButtonRef = useRef<HTMLButtonElement>(null);
@@ -149,14 +152,15 @@ export default function Reader({ book, language, onBack, onView }: {
     });
   }
   function askPassage(selected: Selection) {
-    setSelection(selected); setCompanionOpen(true); setTextOpen(false);
+    setSelection(selected); setSceneOpen(false); setCompanionOpen(true); setTextOpen(false);
   }
 
-  return <main id="main" className={`reader-main ${companionOpen ? 'with-companion' : ''}`} tabIndex={-1}>
+  return <main id="main" className={`reader-main ${companionOpen || sceneOpen ? 'with-companion' : ''} ${sceneOpen ? 'with-scene' : ''}`} tabIndex={-1}>
     <div className="reader-heading">
       <button className="icon-button" title={t('returnLibrary')} aria-label={t('returnLibrary')} onClick={onBack}><Icon name={language === 'fa' ? 'right' : 'left'} /></button>
       <div className="reader-title"><h1 ref={headingRef} tabIndex={-1}><bdi dir="auto">{book.title}</bdi></h1><span className="small muted">{t('originalPdf')}<span className="title-separator">·</span><span className={`save-status ${saveState === 'saveError' ? 'error-text' : ''}`} role="status" title={saveState ? t(saveState) : undefined}>{saveState === 'saved' ? <><Icon name="check" size={13} />{t('savedShort')}</> : saveState ? t(saveState) : ''}</span></span></div>
       <div className="reader-actions">
+        <button ref={sceneButton} className={`quiet-button scene-launcher ${sceneOpen ? 'selected' : ''}`} aria-expanded={sceneOpen} aria-controls="scene-panel" onClick={() => { setSceneOpen(!sceneOpen); setCompanionOpen(false); }}><Icon name="spark" size={18} /><span>{t('sceneTitle')}</span></button>
         <button ref={textButtonRef} className={`icon-button ${textOpen ? 'selected' : ''}`} aria-label={t('bookText')} title={t('readerTextHelp')} aria-expanded={textOpen} aria-controls="book-text" onClick={() => setTextOpen(!textOpen)}><Icon name="text" /></button>
         <details className="display-menu"><summary className="icon-button" aria-label={t('readerTools')} title={t('readerTools')}><Icon name="settings" /></summary><div className="zoom-controls"><button className={`quiet-button ${zoom === 'width' ? 'selected' : ''}`} aria-pressed={zoom === 'width'} onClick={() => setZoom('width')}><Icon name="fit" size={18} />{t('fitWidth')}</button><button className="icon-button" aria-label={t('zoomOut')} title={t('zoomOut')} disabled={rendering || !!error || (zoom === 'width' ? renderedScale.current : zoom) <= 0.1} onClick={() => adjustZoom(-0.2)}>-</button><button className="icon-button" aria-label={t('zoomIn')} title={t('zoomIn')} disabled={rendering || !!error || (zoom === 'width' ? renderedScale.current : zoom) >= 2.5} onClick={() => adjustZoom(0.2)}>+</button><p className="small muted">{t('settingsPdf')}</p></div></details>
       </div>
@@ -176,11 +180,12 @@ export default function Reader({ book, language, onBack, onView }: {
             <form onSubmit={goToPage} className="page-form"><label className="visually-hidden" htmlFor="page-input">{t('pageNumber')}</label><input id="page-input" type="text" inputMode="numeric" dir="ltr" value={pageInput} onChange={event => setPageInput(event.target.value)} aria-invalid={rangeError} aria-describedby={rangeError ? 'page-error' : undefined} /><span className="page-total">{t('pageOf', { total: number(book.pageCount) })}</span><button className="page-go" type="submit">{t('go')}</button></form>
             <button className="icon-button" title={t('next')} aria-label={t('next')} disabled={page >= book.pageCount - 1} onClick={() => setPage(current => current + 1)}><Icon name={language === 'fa' ? 'left' : 'right'} size={18} /></button>
           </nav>
-          <button ref={launcherRef} className={`companion-launcher ${companionOpen ? 'launcher-active' : ''}`} aria-label={t(companionOpen ? 'closeCompanion' : 'openCompanion')} title={t('openCompanion')} aria-expanded={companionOpen} aria-controls="companion-panel" onClick={() => companionOpen ? closeCompanion() : setCompanionOpen(true)}><span className="companion-orb"><Icon name="spark" size={22} /></span><span>{t('companion')}</span></button>
+          <button ref={launcherRef} className={`companion-launcher ${companionOpen ? 'launcher-active' : ''}`} aria-label={t(companionOpen ? 'closeCompanion' : 'openCompanion')} title={t('openCompanion')} aria-expanded={companionOpen} aria-controls="companion-panel" onClick={() => { setSceneOpen(false); companionOpen ? closeCompanion() : setCompanionOpen(true); }}><span className="companion-orb"><Icon name="spark" size={22} /></span><span>{t('companion')}</span></button>
         </div>
         {rangeError && <p id="page-error" className="error-text page-error" role="alert">{t('pageRangeError', { total: number(book.pageCount) })}</p>}
       </div>
       <CompanionPanel book={book} pageIndex={page} language={language} selection={selection} removeSelection={() => setSelection(null)} showSource={showSource} open={companionOpen} close={closeCompanion} />
+      <ScenePanel book={book} pageIndex={page} language={language} open={sceneOpen} ready={canvasPage === page && !rendering && !error} close={() => { setSceneOpen(false); sceneButton.current?.focus(); }} openRange={() => { setSceneOpen(false); setCompanionOpen(true); }} showSource={showSource} />
     </div>
     <span className="visually-hidden" role="status">{!rendering && !error ? t('pageReady', { page: number(page + 1) }) : ''}</span>
   </main>;

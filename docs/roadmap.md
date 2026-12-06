@@ -94,11 +94,13 @@ Common contracts: [product](product.md), [design](design.md), [architecture](arc
 
 ## Phase 3 UI refinement (implemented, 2026-12-05)
 
-**Confirmed:** redesign the library/reading experience and make the companion available on demand, with explanations shown when useful. **Implemented design choices:** neutral decorative book covers, continuation/search/sort, a quiet original-page workspace, compact navigation/display controls, a collapsible companion rail (stacked on smaller screens), contextual range/privacy/memory guidance, source-passage opening, request stopping and Ctrl/Command+Enter submission. The original PDF, explicit K boundary, selected provider and per-book persistence contracts remain. No Phase 4/media feature is added.
+**Confirmed:** redesign the library/reading experience and make the companion available on demand, with explanations shown when useful. **Implemented design choices:** neutral decorative book covers, continuation/search/sort, a quiet original-page workspace, compact navigation/display controls, a collapsible companion rail (stacked on smaller screens), contextual range/privacy/memory guidance, source-passage opening, request stopping and Ctrl/Command+Enter submission. The original PDF, explicit K boundary, selected provider and per-book persistence contracts remain. That redesign added no Phase 4/media feature; the later 2026-12-06 scene amendment below does.
 
 **Verified:** production build/type checking, authorized extraction fixture and synthetic companion/provider-boundary checks. Browser visual quality, focus/scroll/keyboard/touch interaction, RTL/LTR, responsiveness and IndexedDB remain **NOT TESTED**. No live model call, dependency or deployment. See [design](design.md#reader-first-redesign-implemented-2026-12-05).
 
 ## Phase 4 — Progressive character and story memory
+
+**Confirmed scoped amendment, implemented 2026-12-06:** [visual-continuity memory](reading-scenes.md) stores source-backed first character/place descriptions during explicit eligible scene requests. It does not implement the broader autonomous factual/relationship system proposed below. Those remaining Phase 4 tasks and human evaluation gates are still future work.
 
 **Separate confirmed amendment, implemented 2026-12-05:** generation of a library cover may use bounded text sampled from across the whole book, independent of K/V and with a spoiler notice. This is not Phase 4 progressive memory and its summary/artwork never feed that memory or companion. The 2026-12-06 provider amendment adds Cloudflare Workers AI FLUX.2 klein 4B on Workers Free, preserving NVIDIA brief generation and explicit legacy NVIDIA image selection. The later concise-brief amendment replaces the detailed plot with a maximum 280-character synopsis and a short image prompt (at most 1,600 Unicode characters), without changing source sampling or spoiler permission; revised-prompt live behavior, regional reliability and browser behavior remain NOT TESTED. See [setup](image-provider.md). Prompt monitoring uses the separately requested private `.local/cover-debug.jsonl`; see [cover behavior](../README.md#ai-book-covers).
 
@@ -115,6 +117,8 @@ Common contracts: [product](product.md), [design](design.md), [architecture](arc
 **Exclusions:** omniscient biographies, graph database, cross-book identities, global relationship maps, scene illustrations/audio and deployment. The separate whole-book cover exception does not authorize these features.
 
 ## Phase 5 — Scene illustrations
+
+**Confirmed local implementation, 2026-12-06:** explicit scene requests now use the existing NVIDIA planner and selected image adapter; LLM generate/reuse/none decisions, local visual anchors, a reader gallery, K/view/epoch/lease guarded image storage and independent image usage/allowance estimates are implemented. Synthetic provider and actual storage-guard code checks pass. The [scene contract](reading-scenes.md) records limits. Browser storage/rendering/cross-tab behavior, live scene fidelity/latency and the broader live/human acceptance gates below remain **NOT TESTED**. No paid upgrade, audio or deployment is included; the following phase-wide targets are not claimed complete.
 
 **Dependencies:** prior phases and shared scene/boundary context builder. Resolve image provider/privacy, explicit budget, model availability and asset-use rights; live calls require authorization.
 

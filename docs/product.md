@@ -12,6 +12,8 @@ Status: **Phase 3 grounded companion implemented, 2026-12-02**. **Confirmed:** a
 
 ## Audience and value
 
+**Confirmed and implemented scene amendment, 2026-12-06:** explicit on-demand atmosphere illustrations, LLM generate/reuse/none decisions, source-backed local first descriptions for characters/places, a reader gallery and metadata-only image usage/allowance estimates. This adds a scoped Phase 4 visual-memory subset and local Phase 5 path, using the existing models; no autonomous full-book entity graph or audio. `C = min(K, viewed-page end)` gates every derived visual record. Actual costs and account balance remain unknown unless reported. See [full contract and evidence](reading-scenes.md); live scene quality and browser behavior are **NOT TESTED**.
+
 **Proposed primary audience:** Persian-speaking adults reading novels they already possess as PDFs, on phones and laptops, who want a little help remembering people and events without breaking concentration. A secondary audience is readers returning after a gap. The portfolio audience should be able to inspect engineering decisions, source evidence, evaluation results, and honest limitations.
 
 The value proposition is a quiet reading space with a companion anchored to the reader's confirmed progress. It preserves the authored PDF and offers optional mood and imagery without turning reading into a chat session. The Living Library is a creative direction, not a final name or trademark decision.

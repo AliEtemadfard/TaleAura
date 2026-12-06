@@ -17,6 +17,7 @@
     "check:companion": "node scripts/check-companion.mjs",
     "check:dev": "node scripts/check-dev.mjs",
     "check:cover": "node scripts/check-cover.mjs",
+    "check:scenes": "node scripts/check-scenes.mjs",
     "configure:images": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/configure-images.ps1"
   },
   "dependencies": {
