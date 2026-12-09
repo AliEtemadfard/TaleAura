@@ -1,5 +1,9 @@
 # Experience and visual design
 
+## Optional ChatGPT settings (implemented, 2026-12-09)
+
+**Confirmed:** add **AI service** to reading settings with **Continue with ChatGPT**, account selection, sign-out and an explicit switch back to the existing configured provider. The UI shows fixed GPT-6 Luna, the task reasoning levels, shared-plan usage, a usage-management link and the separate image-provider limitation. The companion identifies when ChatGPT plan usage is active. The new tab performs official OpenAI login; protected credentials remain in the relay. The first successful connection displays a plan-use confirmation inside settings. Reading position, PDF, language and all existing story decisions are preserved. Browser focus, popup/cookie behavior, RTL/LTR and responsiveness remain **NOT TESTED**. See [integration details](chatgpt.md).
+
 Status: **Phase 3 companion, explicit boundaries, Phase 2 text panel, AI covers and the scoped on-demand scene gallery/visual-description memory implemented**. Broader character analysis and audio remain proposed. Reader/panel interactions, language switching, mobile layouts and accessibility remain **NOT TESTED** in-browser. Computer Use is prohibited. Confirmed scope is in [product](product.md).
 
 ## On-demand scene gallery (implemented, 2026-12-06)

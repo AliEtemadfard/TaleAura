@@ -223,3 +223,7 @@ npm run build
 | [Fixture notes](tests/fixtures/README.md) | Original authorized extraction fixture |
 
 Dependencies stay pinned. [Vazirmatn notice](apps/web/public/licenses/Vazirmatn-OFL.txt) and [PDF.js notice](apps/web/public/licenses/PDFjs-LICENSE.txt) are retained. Secrets, private PDFs, extracted novels, chat, local tooling, dependencies and build output are excluded from publication; the original fixture is the sole permitted tracked PDF.
+
+## Optional ChatGPT login
+
+**Implemented, 2026-12-09:** open **Reading settings → AI service → Continue with ChatGPT** to use your ChatGPT plan with fixed **GPT-6 Luna** for answers, cover briefs and scene planning. Restart your own existing dev/relay session first. Reasoning is medium for answers/scenes and low for brief covers. Existing K/view/source/memory/image decisions are unchanged. **Images still require the separately configured Cloudflare/NVIDIA image service:** ChatGPT plan sign-in does not currently support image generation. Real account login and browser behavior are **NOT TESTED**. See [setup, privacy, limits and verification](docs/chatgpt.md). Synthetic regression: `npm run check:chatgpt`.

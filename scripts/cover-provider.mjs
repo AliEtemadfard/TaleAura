@@ -1,5 +1,6 @@
 import { loadCover, loadScene } from './load-companion.mjs';
 import { createImageUsageLog } from './image-usage.mjs';
+import { CHATGPT_MODEL, CHATGPT_EFFORT, ChatGPTError } from './chatgpt-provider.mjs';
 
 export const COVER_IMAGE_MODEL = 'black-forest-labs/flux.1-schnell';
 export const COVER_IMAGE_URL = 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell';
@@ -78,7 +79,7 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
   const imageModel = cloudflare ? CLOUDFLARE_IMAGE_MODEL : COVER_IMAGE_MODEL;
   const imageUsage = await createImageUsageLog({ directory: dependencies.usageDirectory, provider: imageProvider, accountId });
   const imageUrl = cloudflare ? `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${imageModel}` : COVER_IMAGE_URL;
-  const configured = config.provider === 'nvidia' && !!config.key?.trim() && !!imageKey && (!cloudflare || !!accountId);
+  const isConfigured = () => (config.chatgpt?.status().mode === 'chatgpt' ? config.chatgpt.status().configured : config.provider === 'nvidia' && !!config.key?.trim()) && !!imageKey && (!cloudflare || !!accountId);
   const fetcher = dependencies.fetch || fetch;
   async function post(url, key, body, signal, attemptId, maxBytes, traceId, stage, onResponse) {
     if (signal.aborted) throw new CoverError('coverStopped');
@@ -100,16 +101,19 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
     await usage.response(attemptId, provider, response.status, data);
     return data;
   }
-  return { configured, imageUsage, async run(input, signal, traceId) {
+  return { get configured() { return isConfigured(); }, imageModel, imageUsage, async run(input, signal, traceId) {
+    const useChatGPT = config.chatgpt?.status().mode === 'chatgpt';
+    const textProvider = useChatGPT ? 'chatgpt' : 'nvidia';
+    const textModel = useChatGPT ? CHATGPT_MODEL : CHAT_MODEL;
     const scene = input?.purpose === 'reading_scene';
     const journal = scene ? undefined : debug;
     let request;
     try { request = scene ? scenes.validateSceneRequest(input) : service.validateCoverRequest(input); } catch { throw new CoverError(scene ? 'sceneInvalid' : 'coverInvalid'); }
-    if (!configured) throw new CoverError('coverSetup');
+    if (!isConfigured()) throw new CoverError('coverSetup');
     const attempt = async (purpose, model, work) => {
       if (signal.aborted) throw new CoverError('coverStopped');
       const isImage = purpose.endsWith('_image');
-      const id = await usage.start({ traceId, attempt: isImage ? 2 : 1, purpose, provider: isImage ? imageProvider : 'nvidia', model });
+      const id = await usage.start({ traceId, attempt: isImage ? 2 : 1, purpose, provider: isImage ? imageProvider : textProvider, model });
       try {
         const result = await work(id);
         if (signal.aborted) throw new CoverError('coverStopped');
@@ -119,17 +123,38 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
         await usage.finish(id, { transport: signal.aborted ? 'aborted' : 'failed', validation: error?.reason || (error?.key === 'coverInvalid' ? 'rejected_cover' : 'not_validated') }); throw error;
       }
     };
-    const brief = await attempt(scene ? 'scene_plan' : 'cover_brief', CHAT_MODEL, async id => {
+    const brief = await attempt(scene ? 'scene_plan' : 'cover_brief', textModel, async id => {
       const shape = { type: 'string' };
       const fields = Object.keys(service.COVER_BRIEF_LIMITS);
       const body = { model: CHAT_MODEL, messages: scene ? scenes.sceneMessages(request) : service.coverMessages(request), stream: false, max_tokens: scene ? 2400 : 3000, temperature: 0.2, chat_template_kwargs: { enable_thinking: false },
         response_format: scene ? scenes.sceneResponseFormat(request) : { type: 'json_schema', json_schema: { name: 'cover_brief', strict: true, schema: { type: 'object', additionalProperties: false,
           required: fields, properties: Object.fromEntries(fields.map(field => [field, shape])) } } } };
-      await journal?.write(traceId, 'brief.request', { provider: 'nvidia', model: CHAT_MODEL, messages: body.messages, sourceCount: request.sources.length, coverage: request.coverage,
-        parameters: { stream: body.stream, maxOutputTokens: body.max_tokens, temperature: body.temperature, chatTemplate: body.chat_template_kwargs, responseFormat: body.response_format } });
-      const data = await post('https://integrate.api.nvidia.com/v1/chat/completions', config.key, body, signal, id, 64_000, traceId, 'brief');
-      const finishReason = data.choices?.[0]?.finish_reason;
-      const content = data.choices?.[0]?.message?.content;
+      await journal?.write(traceId, 'brief.request', { provider: textProvider, model: textModel, messages: body.messages, sourceCount: request.sources.length, coverage: request.coverage,
+        parameters: useChatGPT ? { stream: true, store: false, reasoning: CHATGPT_EFFORT[scene ? 'scene_plan' : 'cover_brief'], responseFormat: body.response_format } : { stream: body.stream, maxOutputTokens: body.max_tokens, temperature: body.temperature, chatTemplate: body.chat_template_kwargs, responseFormat: body.response_format } });
+      let finishReason, content, parsedGPT;
+      if (useChatGPT) {
+        try {
+          parsedGPT = await config.chatgpt.complete(body.messages, body.response_format, scene ? 'scene_plan' : 'cover_brief', signal, {
+            request: requestBody => journal?.write(traceId, 'brief.request_parameters', { body: requestBody }),
+            headers: status => usage.response(id, 'chatgpt', status, null),
+            usage: data => usage.response(id, 'chatgpt', 200, data),
+            content: text => { content = text; },
+          });
+          finishReason = 'stop';
+        } catch (error) {
+          if (error instanceof ChatGPTError) {
+            const reason = error.reason === 'truncated' ? 'brief_truncated' : error.key === 'chatInvalidAnswer' ? 'brief_json_invalid' : undefined;
+            if (scene && reason) await usage.sceneValidation(id, { category: 'rejected', reason });
+            await journal?.write(traceId, 'brief.rejected', { reason: reason || error.key });
+            throw new CoverError(error.key === 'chatInvalidAnswer' ? 'coverInvalid' : error.key, reason);
+          }
+          throw error;
+        }
+      } else {
+        const data = await post('https://integrate.api.nvidia.com/v1/chat/completions', config.key, body, signal, id, 64_000, traceId, 'brief');
+        finishReason = data.choices?.[0]?.finish_reason;
+        content = data.choices?.[0]?.message?.content;
+      }
       await journal?.write(traceId, 'brief.response_text', { finishReason: finishReason || null, content: typeof content === 'string' ? content : null, contentType: typeof content });
       if (finishReason === 'length') {
         if (scene) await usage.sceneValidation(id, { category: 'rejected', reason: 'brief_truncated' });
@@ -137,7 +162,7 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
       }
       try {
         let parsed;
-        try { parsed = JSON.parse(content); }
+        try { parsed = useChatGPT ? parsedGPT : JSON.parse(content); }
         catch { throw new CoverError('coverInvalid', typeof content === 'string' ? 'brief_json_invalid' : 'brief_content_missing'); }
         let validated;
         if (scene) {

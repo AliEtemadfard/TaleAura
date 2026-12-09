@@ -270,6 +270,12 @@ summary::-webkit-details-marker { display: none; }
 .modal h2 { font-size: 1.3rem; }
 .modal p { margin-block: 16px; font-size: .875rem; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.ai-settings .setting-row { flex-wrap: wrap; margin-block: 14px; }
+.ai-settings select { max-width: 100%; min-width: 0; }
+.ai-model { overflow-wrap: anywhere; text-align: start; }
+.ai-setting-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.chatgpt-login { background: #111; color: #fff; border: 1px solid #111; border-radius: 10px; padding: 11px 18px; font: inherit; cursor: pointer; }
+.chatgpt-login:disabled { opacity: .5; cursor: default; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 28px; }
 .delete-filename { font-weight: 500; overflow-wrap: anywhere; }
 

@@ -4,6 +4,7 @@ import { translator, type Language, type MessageKey } from './i18n';
 import { addBook, getBook, getLanguage, listBooks, removeBook, requestCover, saveLanguage, saveView, type Book, type View } from './storage';
 import { useCovers, coverErrorKey, reportCoverDebug } from './useCovers';
 import type { CoverRecord } from './cover';
+import AISettings from './AISettings';
 
 const Reader = lazy(() => import('./Reader'));
 type Notice = { key: MessageKey; error?: boolean };
@@ -163,7 +164,7 @@ export default function App() {
       </section>
       <footer className="library-footer"><span className="local-badge"><Icon name="check" size={16} />{t('localBadge')}</span><details className="library-help"><summary>{t('libraryHelp')}</summary><p>{t('importHelp')}</p><p>{t('localNotice')}</p><p>{t('coverPrivacy')}</p></details></footer>
     </main>}
-    {settings && <Modal titleId="settings-heading" close={() => setSettings(false)}><div className="modal-heading"><h2 id="settings-heading">{t('settingsHeading')}</h2><button className="icon-button" aria-label={t('close')} onClick={() => setSettings(false)}>×</button></div><label className="setting-row"><span>{t('language')}</span>{languageSelect}</label><p className="muted">{t('languageHint')}</p><hr /><h3>{t('storageHeading')}</h3><p className="muted">{t('localNotice')}</p><p className="muted">{t('settingsPdf')}</p><button className="primary-button" onClick={() => setSettings(false)}>{t('close')}</button></Modal>}
+    {settings && <Modal titleId="settings-heading" close={() => setSettings(false)}><div className="modal-heading"><h2 id="settings-heading">{t('settingsHeading')}</h2><button className="icon-button" aria-label={t('close')} onClick={() => setSettings(false)}>×</button></div><label className="setting-row"><span>{t('language')}</span>{languageSelect}</label><p className="muted">{t('languageHint')}</p><hr /><AISettings language={language} /><hr /><h3>{t('storageHeading')}</h3><p className="muted">{t('localNotice')}</p><p className="muted">{t('settingsPdf')}</p><button className="primary-button" onClick={() => setSettings(false)}>{t('close')}</button></Modal>}
     {deleteTarget && <Modal titleId="remove-heading" close={() => { if (!removing) setDeleteTarget(null); }}><h2 id="remove-heading">{t('removeHeading')}</h2><p className="delete-filename"><bdi dir="auto">{deleteTarget.filename}</bdi></p><p className="muted">{t('removeBody')}</p>{removeFailed && <p className="error-text" role="alert">{t('storageError')}</p>}<div className="modal-actions"><button className="quiet-button" autoFocus disabled={removing} onClick={() => setDeleteTarget(null)}>{t('cancel')}</button><button className="danger-button" disabled={removing} onClick={() => void confirmRemove()}>{t(removing ? 'removing' : 'confirmRemove')}</button></div></Modal>}
   </>;
 }

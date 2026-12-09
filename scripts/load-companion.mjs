@@ -21,3 +21,9 @@ export async function loadScene() {
   const result = await transformWithEsbuild(source, 'scene.ts', { loader: 'ts', target: 'es2022' });
   return import(`data:text/javascript;base64,${Buffer.from(result.code).toString('base64')}`);
 }
+
+export async function loadI18n() {
+  const source = await readFile(new URL('../apps/web/src/i18n.ts', import.meta.url), 'utf8');
+  const result = await transformWithEsbuild(source, 'i18n.ts', { loader: 'ts', target: 'es2022' });
+  return import(`data:text/javascript;base64,${Buffer.from(result.code).toString('base64')}`);
+}

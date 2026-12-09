@@ -1,5 +1,11 @@
 # Technical architecture
 
+## Optional ChatGPT text adapter (implemented, 2026-12-09)
+
+The loopback relay now also offers [Sign in with ChatGPT](chatgpt.md) from settings. `chatgpt-provider.mjs` handles official public-client OAuth, verified identity/scopes, separate registrations, account catalog checks and bounded Responses SSE. `chatgpt-storage.mjs` protects ignored local credentials with current-user DPAPI on Windows or owner-only files elsewhere. The exact model is `gpt-6-luna`; answer/scene effort is medium and cover-brief effort is low. Existing messages/schemas, validation, relevance repair, persistence and source/ownership gates are retained. Only the transport and explicit text-provider selection change. Auth state never enters the browser or content journals. Existing single-request deadlines and no network retry/fallback remain.
+
+ChatGPT plan usage currently excludes image generation. `cover-provider.mjs` uses the selected text adapter for the brief/plan, then the existing explicitly selected image adapter; signing in never changes image credentials or provider. The settings/companion disclose shared usage and this separation. Failed sign-in, missing Luna access or logout do not select a different provider. CLI synthetic integration and existing regression checks pass; live login/account access and browser behavior are **NOT TESTED**. Later historical NVIDIA-specific descriptions apply when that provider is selected.
+
 Status: **Phase 3 local grounded companion implemented, 2026-12-02**. React/TypeScript, Vite, PDF.js and IndexedDB are retained. A minimal Node loopback relay integrates the selected NVIDIA model, free-only OpenRouter and optional local Ollama; Undici 6 provides explicit server-only HTTP(S) proxy support. No embeddings, remote book storage, OCR or complex job system are introduced. All supported PDFs are confirmed to contain accessible text. The former OCR plan and Phase 2A/2B split are superseded.
 
 [Product](product.md) owns scope, [design](design.md) owns the experience, [spoiler policy](spoiler-policy.md) owns knowledge authorization, and [roadmap](roadmap.md) owns phase sequencing. Phases 1–3 are implemented; live-model quality and browser journeys remain NOT TESTED.
