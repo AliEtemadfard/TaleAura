@@ -5,6 +5,7 @@ import { addBook, getBook, getLanguage, listBooks, removeBook, requestCover, sav
 import { useCovers, coverErrorKey, reportCoverDebug } from './useCovers';
 import type { CoverRecord } from './cover';
 import AISettings from './AISettings';
+import AIUsage from './AIUsage';
 
 const Reader = lazy(() => import('./Reader'));
 type Notice = { key: MessageKey; error?: boolean };
@@ -140,6 +141,7 @@ export default function App() {
         <div><p className="eyebrow"><span className="tiny-line" />{t('library')}</p><h1 id="library-heading">{t('libraryHeading')}</h1></div>
         <button className="primary-button add-book-button" title={t('fileHint')} disabled={importing || loading} onClick={() => picker.current?.click()}><Icon name="plus" />{t(importing ? 'importing' : 'addPdf')}</button>
       </section>
+      <AIUsage language={language} />
       {resumeBook && !query && <section className="resume-card" aria-labelledby="resume-heading">
         <div className="resume-copy"><span className="eyebrow">{t('recentlyOpened')}</span><h2 id="resume-heading"><bdi dir="auto">{resumeBook.title}</bdi></h2><p>{t('readingPosition', { page: number(resumeBook.reading.V.pdf_page_index + 1), total: number(resumeBook.pageCount) })}</p><button className="primary-button" onClick={() => openBook(resumeBook.id)}>{t('continueReading')}<Icon name={language === 'fa' ? 'left' : 'right'} size={18} /></button></div>
         <div className="resume-art"><BookCover book={resumeBook} cover={covers.find(c => c.documentId === resumeBook.id)} small /></div>

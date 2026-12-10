@@ -146,6 +146,10 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     };
     // Host checking blocks DNS rebinding; Origin + JSON blocks cross-site POSTs.
     if (!/^((127\.0\.0\.1)|(localhost)):\d+$/.test(req.headers.host || '')) return send(403, { error: 'chatUnavailable' });
+    if (['/api/companion/usage', '/api/companion/usage?account=1'].includes(req.url) && req.method === 'GET') {
+      const account = req.url.endsWith('?account=1') ? selectedProvider() === 'codex' ? await codex.usage() : { status: 'inactive', checkedAt: null, windows: [], lifetimeTokens: null } : null;
+      return send(200, { ...usage.summary(), activeProvider: selectedProvider(), codex: account });
+    }
     if (req.url === '/api/companion/status' && req.method === 'GET') {
       if (selectedProvider() === 'codex') await codex.check();
       return send(200, { service: 'taleaura-companion', configured: selectedProvider() === 'codex' ? codex.status().configured : selectedProvider() === 'chatgpt' ? chatgpt.status().configured : configured, provider: selectedProvider(), ...(['chatgpt', 'codex'].includes(selectedProvider()) ? { model: CHATGPT_MODEL } : {}), coversConfigured: covers.configured, ...(debug.requested ? { debugLog: debug.status() } : {}) });

@@ -1,5 +1,7 @@
 # Shared spoiler policy
 
+**Usage dashboard, 2026-12-10:** the [library usage panel](ai-usage.md) contains aggregate counters and sanitized account quota metadata only. It exposes no book IDs, excerpts, prompts, answers or raw ledger rows and cannot authorize book knowledge. Displaying account usage triggers no inference or story-state mutation.
+
 **Unified CLI amendment, 2026-12-10:** [Codex CLI](codex-cli.md) can supply both text and native images under one login. CLI threads receive exactly the existing bounded context, are ephemeral and have no source-retrieval shell or browser. K/view, first-description, generate/reuse, ownership and late-delivery rules are unchanged. Only the existing cover exception uses whole-book samples. No global Codex/ChatGPT history is imported.
 
 **Provider amendment, 2026-12-09:** optional [ChatGPT Luna login](chatgpt.md) changes the text transport only. The same confirmed context, messages, source validation, relevance repairs, memory and asset eligibility rules apply. Login grants no book knowledge and imports no ChatGPT history. Cover sampling retains its existing separate whole-book exception; it never becomes companion/scene context. The image provider remains separately configured because ChatGPT plan usage currently excludes image generation.

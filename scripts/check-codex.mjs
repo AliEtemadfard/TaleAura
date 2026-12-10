@@ -15,7 +15,7 @@ const directory = await mkdtemp(join(tmpdir(), 'taleaura-codex-check-'));
 assert.ok(resolve(directory).startsWith(resolve(tmpdir()) + sep));
 const png = Buffer.alloc(32); Buffer.from([137,80,78,71,13,10,26,10]).copy(png); png.writeUInt32BE(1024, 16); png.writeUInt32BE(1024, 20);
 function cliDouble() {
-  let connected = false, imageAvailable = true, output = { kind: 'clarify', sentences: [] }, mode = 'ok', childNumber = 0, lastChild;
+  let connected = false, imageAvailable = true, output = { kind: 'clarify', sentences: [] }, mode = 'ok', childNumber = 0, lastChild, usageTimeout = false;
   const calls = [], starts = [], threads = new Map();
   function spawn(executable, args, options) {
     starts.push({ executable, args, options });
@@ -34,6 +34,8 @@ function cliDouble() {
         const { method, params } = request;
         if (method === 'initialize') return reply({ userAgent: 'synthetic-codex' });
         if (method === 'account/read') return reply({ account: connected ? { type: 'chatgpt', email: 'reader@example.test', planType: 'plus' } : null, requiresOpenaiAuth: true });
+        if (method === 'account/rateLimits/read') { if (usageTimeout) return; return reply({ rateLimits: { primary: { usedPercent: 25, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 72, windowDurationMins: 10080, resetsAt: 1900600000 }, credits: { balance: 'PRIVATE_BALANCE' } } }); }
+        if (method === 'account/usage/read') return reply({ summary: { lifetimeTokens: 123456, privateNote: 'PRIVATE_ACCOUNT_DATA' }, dailyUsageBuckets: [{ startDate: '2026-12-10', tokens: 42 }] });
         if (method === 'model/list') return reply({ data: [{ id: 'luna', model: 'gpt-6-luna', hidden: false, supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'medium' }] }] });
         if (method === 'modelProvider/capabilities/read') return reply({ imageGeneration: imageAvailable, namespaceTools: true, webSearch: false });
         if (method === 'account/login/start') { reply({ type: 'chatgpt', loginId: 'login-1', authUrl: 'https://auth.openai.com/synthetic-login' }); return; }
@@ -59,7 +61,7 @@ function cliDouble() {
           send({ method: 'item/started', params: { threadId: params.threadId, turnId, item } });
           send({ method: 'item/completed', params: { threadId: params.threadId, turnId, item } });
           if (mode === 'unexpected') send({ method: 'item/completed', params: { threadId: params.threadId, turnId, item: { id: 'exec', type: 'commandExecution' } } });
-          send({ method: 'thread/tokenUsage/updated', params: { threadId: params.threadId, turnId, tokenUsage: { last: { inputTokens: 111, outputTokens: 22, totalTokens: 133 } } } });
+          send({ method: 'thread/tokenUsage/updated', params: { threadId: params.threadId, turnId, tokenUsage: { last: { inputTokens: 111, outputTokens: 22, totalTokens: 133 }, total: { inputTokens: 222, outputTokens: 44, totalTokens: 266 } } } });
           send({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id: turnId, status: mode === 'incomplete' ? 'interrupted' : 'completed', items: [] } } });
           return;
         }
@@ -67,16 +69,17 @@ function cliDouble() {
       }); done();
     } });
     child.finishLogin = () => { connected = true; send({ method: 'account/login/completed', params: { loginId: 'login-1', success: true } }); };
+    child.invalidateUsage = () => send({ method: 'account/rateLimits/updated', params: {} });
     return child;
   }
-  return { spawn, starts, calls, connect: () => { connected = true; }, finishLogin: () => lastChild.finishLogin(), image: flag => { imageAvailable = flag; }, output: value => { output = value; }, mode: value => { mode = value; }, last: () => lastChild };
+  return { spawn, starts, calls, connect: () => { connected = true; }, finishLogin: () => lastChild.finishLogin(), image: flag => { imageAvailable = flag; }, output: value => { output = value; }, mode: value => { mode = value; }, usageTimeout: flag => { usageTimeout = flag; }, last: () => lastChild };
 }
 const schema = { type: 'json_schema', json_schema: { name: 'synthetic', strict: true, schema: { type: 'object' } } };
 const messages = [{ role: 'system', content: 'Synthetic policy' }, { role: 'user', content: 'لیلا کنار پنجره بود؟' }];
 try {
   const missing = await createCodex({}, { directory: join(directory, 'missing-cli'), spawn: () => { throw new Error('synthetic-missing-executable'); } });
   assert.equal((await missing.check()).error, 'codexMissing'); missing.close();
-  const fake = cliDouble(), codex = await createCodex({}, { directory: join(directory, 'cli'), spawn: fake.spawn });
+  const fake = cliDouble(), codex = await createCodex({}, { directory: join(directory, 'cli'), spawn: fake.spawn, usageTimeoutMs: 20 });
   assert.equal(fake.starts.length, 0, 'construction does not spawn a CLI or infer');
   assert.equal((await codex.check()).connected, false);
   await assert.rejects(codex.complete(messages, schema, 'answer', new AbortController().signal), e => e.key === 'gptSignInRequired');
@@ -85,7 +88,12 @@ try {
   const usage = [], observed = [];
   assert.deepEqual(await codex.complete(messages, schema, 'answer', new AbortController().signal, { usage: data => usage.push(data), content: text => observed.push(text) }), { kind: 'clarify', sentences: [] });
   assert.equal(fake.calls.filter(c=>c.method==='turn/start').at(-1).params.effort, 'medium');
-  assert.equal(usage[0].usage.input_tokens, 111); assert.ok(!observed.join('').includes('PRIVATE_REASONING'));
+  assert.equal(usage[0].usage.input_tokens, 222, 'fresh thread totals include all turn steps'); assert.ok(!observed.join('').includes('PRIVATE_REASONING'));
+  const [accountReport, sameReport] = await Promise.all([codex.usage(), codex.usage()]);
+  assert.equal(accountReport.windows[0].primary.usedPercent, 25); assert.equal(accountReport.lifetimeTokens, 123456);
+  assert.deepEqual(accountReport, sameReport); await codex.usage();
+  assert.equal(fake.calls.filter(c=>c.method==='account/rateLimits/read').length,1,'quota reads are cached/coalesced, not inference');
+  assert.ok(!JSON.stringify(accountReport).includes('PRIVATE_'));
   assert.equal(await codex.image('A single blue envelope. No text.', new AbortController().signal), png.toString('base64'));
   assert.equal(fake.calls.filter(c=>c.method==='account/login/start').length, 1, 'same CLI login for text and images');
   fake.image(false); await codex.refreshModels();
@@ -100,6 +108,12 @@ try {
   const beforeHang = fake.calls.filter(c=>c.method==='turn/start').length;
   const hanging = codex.complete(messages, schema, 'answer', abort.signal);
   while (fake.calls.filter(c=>c.method==='turn/start').length <= beforeHang) await new Promise(resolve=>setImmediate(resolve));
+  fake.last().invalidateUsage(); fake.usageTimeout(true);
+  const keepAlive = setInterval(()=>{},1000);
+  let partialUsage;
+  try { partialUsage = await codex.usage(); } finally { clearInterval(keepAlive); }
+  assert.equal(partialUsage.lifetimeTokens,123456); assert.deepEqual(partialUsage.windows,[]);
+  assert.equal(fake.last().killed,false,'quota timeout must not interrupt active generation');
   setImmediate(()=>abort.abort()); await assert.rejects(hanging); assert.equal(fake.last().killed, true);
   codex.close();
 
@@ -120,6 +134,10 @@ try {
   const post=(path,data,origin='http://127.0.0.1:5173')=>fetch(base+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(data)});
   try {
     const status=await(await fetch(base+'/api/companion/status')).json(); assert.equal(status.provider,'codex'); assert.equal(status.coversConfigured,true,'no separate image credentials required');
+    const localOnly=await(await fetch(base+'/api/companion/usage')).json(); assert.equal(localOnly.codex,null);
+    assert.equal(pipeline.calls.filter(c=>c.method==='account/rateLimits/read').length,0,'collapsed panel reads local counters only');
+    const account=await(await fetch(base+'/api/companion/usage?account=1')).json(); assert.equal(account.codex.windows[0].primary.usedPercent,25);
+    assert.ok(!JSON.stringify(account).includes('PRIVATE_'));
     assert.equal((await post('/api/companion/codex/logout',{},'https://foreign.test')).status,403);
     const request=companion.buildRequest(snapshot,'لیلا کجا بود؟','question',undefined,0);
     pipeline.output({ kind:'answer',sentences:[{text:'لیلا کنار پنجرهٔ ایستگاه نشسته بود.',sourceIds:[request.passages[0].id],quote:text,interpretation:false}] });
@@ -139,6 +157,7 @@ try {
     assert.equal(pipeline.calls.filter(c=>c.method==='turn/start').length,before+1,'invalid brief stops before image generation');
     await post('/api/companion/codex/logout',{});
     const out=await(await fetch(base+'/api/companion/status')).json(); assert.equal(out.provider,'codex'); assert.equal(out.configured,false);
+    const loggedOut=await(await fetch(base+'/api/companion/usage?account=1')).json(); assert.equal(loggedOut.codex.status,'not_signed_in'); assert.deepEqual(loggedOut.codex.windows,[]);
     assert.equal((await post('/api/companion/ask',request)).status,503,'no automatic fallback on logout');
   } finally {server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
   const ledger=JSON.parse(await readFile(join(directory,'companion-usage.json'),'utf8'));

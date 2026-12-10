@@ -20,6 +20,7 @@
     "check:scenes": "node scripts/check-scenes.mjs",
     "check:chatgpt": "node scripts/check-chatgpt.mjs",
     "check:codex": "node scripts/check-codex.mjs",
+    "check:usage": "node scripts/check-usage.mjs",
     "configure:images": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/configure-images.ps1"
   },
   "dependencies": {

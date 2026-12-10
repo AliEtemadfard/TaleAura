@@ -29,7 +29,7 @@ export default function AISettings({ language }: { language: Language }) {
       }
       if (!alive.current || request !== sequence.current) return;
       if (!Array.isArray(next.accounts) || !['configured', 'chatgpt', 'codex'].includes(next.mode)) throw new Error();
-      const key = `${next.mode}:${next.activeId}:${next.connected}:${next.modelAvailable}`;
+      const key = `${next.mode}:${next.activeId}:${next.connected}:${next.modelAvailable}:${next.codexLabel || ''}`;
       if (fingerprint.current && fingerprint.current !== key) window.dispatchEvent(new Event(AI_PROVIDER_EVENT));
       fingerprint.current = key;
       setStatus(next);

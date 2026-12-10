@@ -5,6 +5,7 @@ import { resolve, join, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { StringDecoder } from 'node:string_decoder';
 import { ChatGPTError, CHATGPT_MODEL, CHATGPT_EFFORT } from './chatgpt-provider.mjs';
+import { sanitizeCodexLimits, sanitizeCodexActivity } from './usage-summary.mjs';
 
 export const CODEX_IMAGE_MODEL = 'codex/builtin-image-generation';
 const CODEX_PROVIDER = 'taleaura_codex';
@@ -19,12 +20,15 @@ export async function createCodex(config = {}, dependencies = {}) {
   let proc, ready, sequence = 0, closed = false, buffer = '', active = null, loginId = null, loginUrl = null;
   let snapshot = { available: null, connected: false, configured: false, imageAvailable: false, model: CHATGPT_MODEL, modelAvailable: false, label: null, pending: false, error: null };
   const requests = new Map();
+  let accountUsage = null, accountUsagePromise = null, accountEpoch = 0;
+  const invalidateUsage = () => { accountEpoch++; accountUsage = null; accountUsagePromise = null; };
   const update = fields => { snapshot = { ...snapshot, ...fields }; };
   function write(message) {
     if (!proc || proc.killed || !proc.stdin.writable) throw failure();
     proc.stdin.write(JSON.stringify(message) + '\n');
   }
   function stop(error = failure()) {
+    invalidateUsage();
     const child = proc; proc = null; ready = null; buffer = '';
     for (const request of requests.values()) { clearTimeout(request.timer); request.reject(error); }
     requests.clear();
@@ -34,10 +38,10 @@ export async function createCodex(config = {}, dependencies = {}) {
     update({ pending: false, configured: false, connected: false });
     child?.stdin.destroy(); child?.kill();
   }
-  function rpc(method, params = {}, timeout = 20_000) {
+  function rpc(method, params = {}, timeout = 20_000, stopOnTimeout = true) {
     return new Promise((accept, reject) => {
       const id = ++sequence;
-      const timer = setTimeout(() => { requests.delete(id); reject(failure('chatTimeout')); stop(failure('chatTimeout')); }, timeout);
+      const timer = setTimeout(() => { requests.delete(id); reject(failure('chatTimeout')); if (stopOnTimeout) stop(failure('chatTimeout')); }, timeout);
       timer.unref(); requests.set(id, { accept, reject, timer });
       try { write({ id, method, params }); } catch (error) { clearTimeout(timer); requests.delete(id); reject(error); }
     });
@@ -58,7 +62,13 @@ export async function createCodex(config = {}, dependencies = {}) {
   }
   function notification(message) {
     const { method, params } = message;
+    if (method === 'account/updated') {
+      invalidateUsage();
+      if (params?.authMode !== 'chatgpt') update({ connected: false, configured: false, label: null });
+    }
+    if (method === 'account/rateLimits/updated') accountUsage = null;
     if (method === 'account/login/completed' && params?.loginId === loginId) {
+      invalidateUsage();
       loginId = null; loginUrl = null; update({ pending: false, error: params.success ? null : 'codexLoginFailed' });
       if (params.success) void checkMetadata().catch(() => update({ error: 'codexUnavailable' }));
     }
@@ -66,7 +76,9 @@ export async function createCodex(config = {}, dependencies = {}) {
     if (!task || !params || params.threadId !== task.threadId) return;
     if (task.turnId && params.turnId && params.turnId !== task.turnId) return;
     if (method === 'thread/tokenUsage/updated') {
-      const u = params.tokenUsage?.last;
+      // Each request has a fresh ephemeral thread; its total includes all model
+      // steps in this turn, including image-tool orchestration, not just last.
+      const u = params.tokenUsage?.total || params.tokenUsage?.last;
       task.usage = { usage: { input_tokens: count(u?.inputTokens), output_tokens: count(u?.outputTokens), total_tokens: count(u?.totalTokens) } };
     }
     if (method === 'item/started' && params.item?.type === 'imageGeneration') {
@@ -184,7 +196,6 @@ export async function createCodex(config = {}, dependencies = {}) {
       task.turnId = started.turn?.id;
       await done;
       if (signal.aborted) throw failure('chatStale');
-      await hooks.usage?.(task.usage);
       if (image) {
         if (task.images.size !== 1) throw failure('coverInvalid', 'image_missing');
         const item = [...task.images.values()][0];
@@ -196,6 +207,7 @@ export async function createCodex(config = {}, dependencies = {}) {
       await hooks.content?.(content);
       try { return JSON.parse(content); } catch { throw failure('chatInvalidAnswer', 'format'); }
     } finally {
+      if (task?.usage) await hooks.usage?.(task.usage);
       signal.removeEventListener('abort', aborted);
       if (active === task) active = null;
       if (threadId && proc) await rpc('thread/unsubscribe', { threadId }, 3000).catch(() => {});
@@ -207,9 +219,29 @@ export async function createCodex(config = {}, dependencies = {}) {
   }
   return {
     status: () => ({ ...snapshot }),
+    async usage() {
+      try { await start(); } catch { return { status: 'unavailable', checkedAt: null, windows: [], lifetimeTokens: null }; }
+      if (!snapshot.connected) return { status: 'not_signed_in', checkedAt: null, windows: [], lifetimeTokens: null };
+      if (accountUsage && Date.now() - accountUsage.time < 30_000) return accountUsage.result;
+      if (accountUsagePromise) return accountUsagePromise;
+      const epoch = accountEpoch;
+      const work = (async () => {
+        // Metadata reads can fail/timeout without stopping an active generation.
+        const timeout = dependencies.usageTimeoutMs ?? 10_000;
+        const [limits, activity] = await Promise.allSettled([rpc('account/rateLimits/read', null, timeout, false), rpc('account/usage/read', null, timeout, false)]);
+        if (epoch !== accountEpoch || !snapshot.connected) return { status: 'unavailable', checkedAt: null, windows: [], lifetimeTokens: null };
+        const windows = limits.status === 'fulfilled' ? sanitizeCodexLimits(limits.value) : [];
+        const tokens = activity.status === 'fulfilled' ? sanitizeCodexActivity(activity.value) : { lifetimeTokens: null };
+        const result = { status: windows.length || tokens.lifetimeTokens !== null ? 'available' : 'unavailable', checkedAt: new Date().toISOString(), windows, ...tokens };
+        accountUsage = { time: Date.now(), result }; return result;
+      })();
+      accountUsagePromise = work;
+      try { return await work; } finally { if (accountUsagePromise === work) accountUsagePromise = null; }
+    },
     async check() { try { await start(); } catch { /* Safe status reports setup errors. */ } return { ...snapshot }; },
     async login() {
       await start();
+      invalidateUsage();
       if (loginId) return { url: loginUrl };
       const result = await rpc('account/login/start', { type: 'chatgpt', useHostedLoginSuccessPage: true });
       const url = new URL(result.authUrl);
@@ -217,7 +249,7 @@ export async function createCodex(config = {}, dependencies = {}) {
       loginId = result.loginId; loginUrl = url.href; update({ pending: true, error: null }); return { url: url.href };
     },
     async cancel() { if (loginId) await rpc('account/login/cancel', { loginId }); loginId = null; loginUrl = null; update({ pending: false }); },
-    async logout() { await start(); await rpc('account/logout', null); loginId = null; loginUrl = null; await checkMetadata(); },
+    async logout() { invalidateUsage(); await start(); await rpc('account/logout', null); loginId = null; loginUrl = null; await checkMetadata(); },
     async refreshModels() { await start(); return checkMetadata(); },
     complete: (messages, format, purpose, signal, hooks = {}) => run(messages, format, purpose, signal, hooks, false),
     image: (prompt, signal, hooks = {}) => run([{ role: 'user', content: prompt }], null, 'image', signal, hooks, true),

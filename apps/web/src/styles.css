@@ -273,6 +273,25 @@ summary::-webkit-details-marker { display: none; }
 .ai-settings .setting-row { flex-wrap: wrap; margin-block: 14px; }
 .ai-settings select { max-width: 100%; min-width: 0; }
 .ai-model { overflow-wrap: anywhere; text-align: start; }
+.ai-usage { margin-block: 0 32px; border: 1px solid var(--border); border-radius: 18px; padding: 22px; background: var(--surface); }
+.usage-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.usage-heading h2 { font-size: 1.15rem; margin-block: 5px 12px; }
+.usage-period { display: flex; align-items: center; gap: 12px; font-size: .75rem; margin-block: 10px 18px; }
+.usage-stats { display: grid; grid-template-columns: repeat(auto-fit,minmax(145px,1fr)); gap: 14px; }
+.usage-stats>div { padding: 13px; border-radius: 10px; background: var(--paper); min-width: 0; }
+.usage-stats span { display: block; color: var(--muted); font-size: .7rem; }
+.usage-stats strong { display: block; font-size: 1.15rem; margin-top: 7px; overflow-wrap: anywhere; }
+.usage-details { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 15px; }
+.usage-details summary { cursor: pointer; font-size: .8rem; }
+.usage-details h3 { margin-top: 25px; font-size: .95rem; }
+.usage-table-wrap { overflow-x: auto; margin-top: 20px; }
+.usage-table-wrap table { width: 100%; border-collapse: collapse; font-size: .75rem; }
+.usage-table-wrap caption { text-align: start; padding-bottom: 10px; }
+.usage-table-wrap th,.usage-table-wrap td { padding: 10px 8px; border-bottom: 1px solid var(--border); text-align: start; white-space: nowrap; }
+.usage-window { margin-block: 14px; }
+.usage-window>div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; font-size: .8rem; }
+.usage-window progress { width: 100%; height: 9px; accent-color: var(--accent); margin-top: 9px; }
+.usage-pool { margin-block: 18px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; }
 .ai-setting-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .chatgpt-login { background: #111; color: #fff; border: 1px solid #111; border-radius: 10px; padding: 11px 18px; font: inherit; cursor: pointer; }
 .chatgpt-login:disabled { opacity: .5; cursor: default; }

@@ -1,5 +1,7 @@
 # Experience and visual design
 
+**Library usage section, implemented 2026-12-10:** [AI usage](ai-usage.md) adds bilingual reported-token/cost cards and an all/today UTC filter. Expandable details contain a service table, provider-reported Codex quota bars/reset times and an explicitly hypothetical Luna text API comparison. Unknown/partial states, account-wide scope and freshness are visible; refresh failures never block reading. Build and synthetic checks pass; actual browser layout, focus, RTL/LTR and responsiveness remain **NOT TESTED**.
+
 **Unified CLI settings, implemented 2026-12-10:** [Codex CLI · text and images](codex-cli.md) is a single service choice and CLI-managed ChatGPT login. Luna text/native images share that connection; separate image controls are unnecessary in this mode. The older direct ChatGPT route is labeled text-only. Usage links and privacy disclosures distinguish Codex allowance from external image quotas. No reader/panel decision changes. Browser rendering and interaction remain **NOT TESTED**.
 
 ## Optional ChatGPT settings (implemented, 2026-12-09)

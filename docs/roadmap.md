@@ -1,5 +1,7 @@
 # Sequential implementation roadmap
 
+**Confirmed usage visibility, implemented 2026-12-10:** the [library AI usage panel](ai-usage.md) shows reported local tokens/cost and available Codex account usage without inference, billing changes or phase expansion. Synthetic accounting/metadata-timeout regressions pass; live account reporting and browser presentation remain **NOT TESTED**.
+
 **Confirmed unified CLI amendment, implemented 2026-12-10:** [Codex CLI](codex-cli.md) supplies existing Luna text and native images with one settings choice/login. This is a provider change within current phases, without expanding story logic, audio, billing or deployment. Existing direct text-only/external-image modes remain explicit alternatives. Synthetic pipeline tests and installed-CLI metadata checks pass; real CLI login/image generation and browser behavior remain **NOT TESTED**.
 
 **Confirmed provider amendment, implemented 2026-12-09:** optional [ChatGPT plan login with fixed GPT-6 Luna](chatgpt.md) is available in settings for existing companion, cover-brief and scene-plan work. Medium answer/scene and low cover-brief reasoning are implementation choices. No phase or story decision changes. Images retain their selected Cloudflare/NVIDIA provider because subscription inference currently cannot generate them. Synthetic OAuth/transport/pipeline tests and existing checks pass; live login/model quality and browser acceptance are **NOT TESTED**. No billing upgrade or deployment is included.

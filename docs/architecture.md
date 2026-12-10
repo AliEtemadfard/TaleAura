@@ -1,5 +1,7 @@
 # Technical architecture
 
+**Metadata usage dashboard, implemented 2026-12-10:** [usage contract](ai-usage.md) adds `usage-summary.mjs`, the read-only `/api/companion/usage` summary and `AIUsage.tsx`. Local summaries whitelist counters and preserve missing costs. Optional Codex quota/activity reads use official CLI RPC, a 30-second memory cache and auth invalidation. Metadata timeouts cannot terminate generation. Fresh ephemeral threads record total reported turn tokens, including received counts on failures; historical rows are retained. Story/provider logic is unchanged.
+
 **Unified CLI adapter, implemented 2026-12-10:** [Codex CLI integration](codex-cli.md) adds `codex-provider.mjs` using private app-server stdio, isolated CLI-managed login, ephemeral read-only threads, exact Luna schema output and native image-generation items. One persisted `codex` selection controls all stages; no external image credentials are needed. Shared prompts, retrieval, validators, decisions and persistence guards remain. Provider-scoped image metadata uses one serialized ledger. The direct Responses image limitation below is specific to that older text route. Synthetic integration and real CLI initialization/capability checks pass; live login/image output and browser behavior remain **NOT TESTED**.
 
 ## Optional ChatGPT text adapter (implemented, 2026-12-09)

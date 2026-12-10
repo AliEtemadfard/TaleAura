@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
+import { summarizeUsage } from './usage-summary.mjs';
 
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const amount = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
@@ -54,6 +55,7 @@ export async function createUsageLog({ directory } = {}) {
   } catch { fail(); }
   return {
     status: () => state,
+    summary: () => ({ status: state, updatedAt: ledger.updatedAt, ...summarizeUsage(ledger.calls) }),
     async start({ traceId, attempt, provider, model, purpose }) {
       const id = randomUUID();
       await mutate(() => ledger.calls.push({ id, timestamp: new Date().toISOString(), traceId, attempt,
