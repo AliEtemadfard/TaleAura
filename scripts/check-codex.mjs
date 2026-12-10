@@ -1,0 +1,148 @@
+// Synthetic CLI process/protocol doubles and original Persian fixtures only.
+// No Codex sign-in, model call, personal book or real generated image.
+import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
+import { PassThrough, Writable } from 'node:stream';
+import { mkdtemp, rm, readFile, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { createCodex, CODEX_IMAGE_MODEL } from './codex-provider.mjs';
+import { createCompanionServer } from './companion-server.mjs';
+import { loadCompanion, loadCover, loadScene } from './load-companion.mjs';
+
+const directory = await mkdtemp(join(tmpdir(), 'taleaura-codex-check-'));
+assert.ok(resolve(directory).startsWith(resolve(tmpdir()) + sep));
+const png = Buffer.alloc(32); Buffer.from([137,80,78,71,13,10,26,10]).copy(png); png.writeUInt32BE(1024, 16); png.writeUInt32BE(1024, 20);
+function cliDouble() {
+  let connected = false, imageAvailable = true, output = { kind: 'clarify', sentences: [] }, mode = 'ok', childNumber = 0, lastChild;
+  const calls = [], starts = [], threads = new Map();
+  function spawn(executable, args, options) {
+    starts.push({ executable, args, options });
+    assert.equal(options.shell, false); assert.equal(options.windowsHide, true);
+    assert.ok(!('OPENAI_API_KEY' in options.env) && !('TALEAURA_NVIDIA_API_KEY' in options.env));
+    assert.ok(args.some(x => x === 'model_providers.taleaura_codex.request_max_retries=0'));
+    const child = new EventEmitter(); lastChild = child; const childId = ++childNumber;
+    child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.killed = false;
+    child.kill = () => { child.killed = true; child.emit('exit', 0); return true; };
+    const send = msg => { const bytes = Buffer.from(JSON.stringify(msg) + '\n'); for (let i=0;i<bytes.length;i+=7) child.stdout.write(bytes.subarray(i,i+7)); };
+    child.stdin = new Writable({ write(chunk, _encoding, done) {
+      const request = JSON.parse(chunk.toString()); calls.push(request);
+      queueMicrotask(() => {
+        if (child.killed || request.id === undefined || request.error) return;
+        const reply = result => send({ id: request.id, result });
+        const { method, params } = request;
+        if (method === 'initialize') return reply({ userAgent: 'synthetic-codex' });
+        if (method === 'account/read') return reply({ account: connected ? { type: 'chatgpt', email: 'reader@example.test', planType: 'plus' } : null, requiresOpenaiAuth: true });
+        if (method === 'model/list') return reply({ data: [{ id: 'luna', model: 'gpt-6-luna', hidden: false, supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'medium' }] }] });
+        if (method === 'modelProvider/capabilities/read') return reply({ imageGeneration: imageAvailable, namespaceTools: true, webSearch: false });
+        if (method === 'account/login/start') { reply({ type: 'chatgpt', loginId: 'login-1', authUrl: 'https://auth.openai.com/synthetic-login' }); return; }
+        if (method === 'account/login/cancel') return reply({ status: 'canceled' });
+        if (method === 'account/logout') { connected = false; return reply({}); }
+        if (method === 'thread/start') {
+          assert.equal(params.ephemeral, true); assert.equal(params.sandbox, 'read-only'); assert.equal(params.approvalPolicy, 'never');
+          assert.ok(!params.cwd.startsWith(resolve('.'))); assert.equal(params.model, 'gpt-6-luna');
+          const id = `thread-${childId}-${threads.size}`; threads.set(id, params);
+          return reply({ thread: { id }, model: 'gpt-6-luna', modelProvider: 'taleaura_codex' });
+        }
+        if (method === 'thread/unsubscribe') return reply({});
+        if (method === 'turn/start') {
+          assert.equal(params.model, 'gpt-6-luna'); assert.equal(params.summary, 'none');
+          const thread = threads.get(params.threadId), image = thread.config['features.image_generation'];
+          const turnId = `turn-${calls.length}`;
+          reply({ turn: { id: turnId, status: 'inProgress', items: [] } });
+          send({ method: 'item/reasoning/textDelta', params: { threadId: params.threadId, turnId, delta: 'PRIVATE_REASONING' } });
+          if (mode === 'hang') return;
+          if (mode === 'quota') return send({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id: turnId, status: 'failed', error: { codexErrorInfo: 'usageLimitExceeded' } } } });
+          const item = image ? { type: 'imageGeneration', id: 'image-1', status: 'completed', result: png.toString('base64'), savedPath: 'C:/PRIVATE_MODEL_PATH/never-read.png' }
+            : { type: 'agentMessage', id: 'answer-1', phase: 'final_answer', text: mode === 'malformed' ? '{broken' : JSON.stringify(output) };
+          send({ method: 'item/started', params: { threadId: params.threadId, turnId, item } });
+          send({ method: 'item/completed', params: { threadId: params.threadId, turnId, item } });
+          if (mode === 'unexpected') send({ method: 'item/completed', params: { threadId: params.threadId, turnId, item: { id: 'exec', type: 'commandExecution' } } });
+          send({ method: 'thread/tokenUsage/updated', params: { threadId: params.threadId, turnId, tokenUsage: { last: { inputTokens: 111, outputTokens: 22, totalTokens: 133 } } } });
+          send({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id: turnId, status: mode === 'incomplete' ? 'interrupted' : 'completed', items: [] } } });
+          return;
+        }
+        assert.fail('Unexpected CLI RPC: ' + method);
+      }); done();
+    } });
+    child.finishLogin = () => { connected = true; send({ method: 'account/login/completed', params: { loginId: 'login-1', success: true } }); };
+    return child;
+  }
+  return { spawn, starts, calls, connect: () => { connected = true; }, finishLogin: () => lastChild.finishLogin(), image: flag => { imageAvailable = flag; }, output: value => { output = value; }, mode: value => { mode = value; }, last: () => lastChild };
+}
+const schema = { type: 'json_schema', json_schema: { name: 'synthetic', strict: true, schema: { type: 'object' } } };
+const messages = [{ role: 'system', content: 'Synthetic policy' }, { role: 'user', content: 'لیلا کنار پنجره بود؟' }];
+try {
+  const missing = await createCodex({}, { directory: join(directory, 'missing-cli'), spawn: () => { throw new Error('synthetic-missing-executable'); } });
+  assert.equal((await missing.check()).error, 'codexMissing'); missing.close();
+  const fake = cliDouble(), codex = await createCodex({}, { directory: join(directory, 'cli'), spawn: fake.spawn });
+  assert.equal(fake.starts.length, 0, 'construction does not spawn a CLI or infer');
+  assert.equal((await codex.check()).connected, false);
+  await assert.rejects(codex.complete(messages, schema, 'answer', new AbortController().signal), e => e.key === 'gptSignInRequired');
+  assert.equal((await codex.login()).url, 'https://auth.openai.com/synthetic-login'); fake.finishLogin();
+  await codex.refreshModels(); assert.equal(codex.status().configured, true); assert.equal(codex.status().imageAvailable, true);
+  const usage = [], observed = [];
+  assert.deepEqual(await codex.complete(messages, schema, 'answer', new AbortController().signal, { usage: data => usage.push(data), content: text => observed.push(text) }), { kind: 'clarify', sentences: [] });
+  assert.equal(fake.calls.filter(c=>c.method==='turn/start').at(-1).params.effort, 'medium');
+  assert.equal(usage[0].usage.input_tokens, 111); assert.ok(!observed.join('').includes('PRIVATE_REASONING'));
+  assert.equal(await codex.image('A single blue envelope. No text.', new AbortController().signal), png.toString('base64'));
+  assert.equal(fake.calls.filter(c=>c.method==='account/login/start').length, 1, 'same CLI login for text and images');
+  fake.image(false); await codex.refreshModels();
+  await assert.rejects(codex.image('x', new AbortController().signal), e=>e.key==='codexImageUnavailable');
+  fake.image(true); await codex.refreshModels();
+  for (const mode of ['quota','malformed','incomplete','unexpected']) {
+    fake.mode(mode); const before = fake.calls.filter(c=>c.method==='turn/start').length;
+    await assert.rejects(codex.complete(messages, schema, 'answer', new AbortController().signal));
+    assert.equal(fake.calls.filter(c=>c.method==='turn/start').length, before+1);
+  }
+  fake.mode('hang'); const abort = new AbortController();
+  const beforeHang = fake.calls.filter(c=>c.method==='turn/start').length;
+  const hanging = codex.complete(messages, schema, 'answer', abort.signal);
+  while (fake.calls.filter(c=>c.method==='turn/start').length <= beforeHang) await new Promise(resolve=>setImmediate(resolve));
+  setImmediate(()=>abort.abort()); await assert.rejects(hanging); assert.equal(fake.last().killed, true);
+  codex.close();
+
+  const companion = await loadCompanion(), cover = await loadCover(), scene = await loadScene();
+  const text = 'لیلا کنار پنجرهٔ ایستگاه قدیمی نشسته بود. پاکت آبی بسته بود.';
+  const snapshot = { book: { id: 'synthetic-codex-book', instanceId: 'instance-1', pageCount: 2, reading: { V: { pdf_page_index: 0, zoom_or_fit: 'width' }, K: { pdf_page_index: 1, offset: 0 }, F: { pdf_page_index: 2, offset: 0 }, boundary_revision: 1 } }, generationId: 'generation-1',
+    pages: [text,'راز_آینده فقط بعد از محدودهٔ مجاز است.'].map((rawText,pdfPageIndex)=>({ documentId: 'synthetic-codex-book', generationId: 'generation-1', pdfPageIndex, rawText, warnings: [], blocks: [{ id: `block-${pdfPageIndex}`, rawStart: 0, rawEnd: Array.from(rawText).length, normalizedText: rawText }] })),
+    conversation: { documentId: 'synthetic-codex-book', instanceId: 'instance-1', epoch: 'epoch-1', turns: [] } };
+  let state = { version: 1, hostId: `urn:uuid:${randomUUID()}`, mode: 'codex', activeId: null, accounts: [], welcomed: true };
+  const pipeline = cliDouble(); pipeline.connect();
+  const server = await createCompanionServer({ provider: 'nvidia', imageProvider: 'cloudflare' }, {
+    usageDirectory: directory, debugDirectory: directory, coverDebugDirectory: directory,
+    chatgpt: { storage: { read: async()=>state, write: async value=>{state=value;} } },
+    codex: { directory: join(directory,'pipeline-cli'), spawn: pipeline.spawn },
+    fetch: async()=>assert.fail('Codex mode must not dispatch NVIDIA, Cloudflare or direct OAuth requests'),
+  });
+  server.listen(0,'127.0.0.1'); await once(server,'listening'); const base=`http://127.0.0.1:${server.address().port}`;
+  const post=(path,data,origin='http://127.0.0.1:5173')=>fetch(base+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(data)});
+  try {
+    const status=await(await fetch(base+'/api/companion/status')).json(); assert.equal(status.provider,'codex'); assert.equal(status.coversConfigured,true,'no separate image credentials required');
+    assert.equal((await post('/api/companion/codex/logout',{},'https://foreign.test')).status,403);
+    const request=companion.buildRequest(snapshot,'لیلا کجا بود؟','question',undefined,0);
+    pipeline.output({ kind:'answer',sentences:[{text:'لیلا کنار پنجرهٔ ایستگاه نشسته بود.',sourceIds:[request.passages[0].id],quote:text,interpretation:false}] });
+    const answer=await post('/api/companion/ask',request); assert.equal(answer.status,200,JSON.stringify(await answer.clone().json()));
+    assert.ok(!JSON.stringify(pipeline.calls.filter(c=>c.method==='turn/start').at(-1)).includes('راز_آینده'));
+    pipeline.output({concept:'One blue envelope by a station window',settingPeriod:'Unspecified',setting:'Station',characters:'Leila',atmosphere:'Quiet',visualMotifs:'Blue envelope',palette:'Blue and ivory',detailedSynopsis:'لیلا کنار پنجرهٔ ایستگاه نشسته است.'});
+    const coverRequest=cover.buildCoverRequest({documentId:snapshot.book.id,instanceId:'instance-1',generationId:'generation-1',jobId:randomUUID()},snapshot.pages,2);
+    const reply=await post('/api/companion/cover',coverRequest); assert.equal(reply.status,200,JSON.stringify(await reply.clone().json())); assert.equal((await reply.json()).model,CODEX_IMAGE_MODEL);
+    const sceneRequest=scene.buildSceneRequest(snapshot,scene.emptyScenes(snapshot),0,randomUUID());
+    pipeline.output({decision:'generate',reuseId:'',label:'کنار پنجره',description:'A blue envelope beside an old railway window.',sceneQuote:text,entityIds:[],sourceIds:['S1'],entities:[]});
+    const sceneReply=await post('/api/companion/scene',sceneRequest); assert.equal(sceneReply.status,200,JSON.stringify(await sceneReply.clone().json()));
+    assert.ok(!JSON.stringify(pipeline.calls.filter(c=>c.method==='turn/start').slice(-2)).includes('راز_آینده'));
+    const summary=await(await fetch(base+'/api/companion/image-usage')).json(); assert.equal(summary.provider,'codex'); assert.equal(summary.generatedToday,2); assert.equal(summary.quota,null);
+    pipeline.mode('malformed');
+    const before=pipeline.calls.filter(c=>c.method==='turn/start').length;
+    assert.equal((await post('/api/companion/cover',coverRequest)).status,400);
+    assert.equal(pipeline.calls.filter(c=>c.method==='turn/start').length,before+1,'invalid brief stops before image generation');
+    await post('/api/companion/codex/logout',{});
+    const out=await(await fetch(base+'/api/companion/status')).json(); assert.equal(out.provider,'codex'); assert.equal(out.configured,false);
+    assert.equal((await post('/api/companion/ask',request)).status,503,'no automatic fallback on logout');
+  } finally {server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+  const ledger=JSON.parse(await readFile(join(directory,'companion-usage.json'),'utf8'));
+  assert.ok(ledger.calls.every(c=>c.provider==='codex' && c.cost.usd===null)); assert.equal(ledger.calls.filter(c=>c.model===CODEX_IMAGE_MODEL).length,2);
+  for(const name of (await readdir(directory)).filter(x=>/debug|usage/.test(x))){const data=await readFile(join(directory,name),'utf8');assert.ok(!data.includes('PRIVATE_REASONING') && !data.includes('PRIVATE_MODEL_PATH'));if(name==='cover-debug.jsonl')assert.ok(!data.includes('A blue envelope beside an old railway window.'));}
+  console.log('PASS: synthetic Codex CLI login shared by text/images; isolated environment, no API credentials or shell; ephemeral bounded IPC/schema/UTF-8; native image events; cancellation, quota/format failures without fallback; real companion/cover/scene handlers and unchanged K/view gates; metadata-only usage. Live login/image generation and browser UI NOT TESTED.');
+} finally {await rm(directory,{recursive:true,force:true});}

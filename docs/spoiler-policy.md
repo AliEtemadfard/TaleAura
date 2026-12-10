@@ -1,5 +1,7 @@
 # Shared spoiler policy
 
+**Unified CLI amendment, 2026-12-10:** [Codex CLI](codex-cli.md) can supply both text and native images under one login. CLI threads receive exactly the existing bounded context, are ephemeral and have no source-retrieval shell or browser. K/view, first-description, generate/reuse, ownership and late-delivery rules are unchanged. Only the existing cover exception uses whole-book samples. No global Codex/ChatGPT history is imported.
+
 **Provider amendment, 2026-12-09:** optional [ChatGPT Luna login](chatgpt.md) changes the text transport only. The same confirmed context, messages, source validation, relevance repairs, memory and asset eligibility rules apply. Login grants no book knowledge and imports no ChatGPT history. Cover sampling retains its existing separate whole-book exception; it never becomes companion/scene context. The image provider remains separately configured because ChatGPT plan usage currently excludes image generation.
 
 Status: **Phase 3 local companion policy implemented, 2026-12-02**. The reader stores separate V/K/F fields; navigation updates V only. Extraction, completion, text inspection and source jumps do not update K/F. Phase 3 adds explicit whole-page confirmation/correction, bounded retrieval and per-book chat. [Architecture](architecture.md), [design](design.md) and [roadmap](roadmap.md) define the contracts. Focused synthetic boundary/provider tests are verified; live-model spoiler/grounding quality remains NOT TESTED.

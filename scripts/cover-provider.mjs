@@ -1,6 +1,7 @@
 import { loadCover, loadScene } from './load-companion.mjs';
 import { createImageUsageLog } from './image-usage.mjs';
 import { CHATGPT_MODEL, CHATGPT_EFFORT, ChatGPTError } from './chatgpt-provider.mjs';
+import { CODEX_IMAGE_MODEL } from './codex-provider.mjs';
 
 export const COVER_IMAGE_MODEL = 'black-forest-labs/flux.1-schnell';
 export const COVER_IMAGE_URL = 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell';
@@ -76,10 +77,11 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
   const accountId = config.cloudflareAccountId?.trim() || '';
   if (cloudflare && accountId && !/^[a-f0-9]{32}$/i.test(accountId)) throw new Error('Use a 32-character Cloudflare Account ID');
   const imageKey = cloudflare ? config.cloudflareKey?.trim() : config.imageKey?.trim();
-  const imageModel = cloudflare ? CLOUDFLARE_IMAGE_MODEL : COVER_IMAGE_MODEL;
-  const imageUsage = await createImageUsageLog({ directory: dependencies.usageDirectory, provider: imageProvider, accountId });
-  const imageUrl = cloudflare ? `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${imageModel}` : COVER_IMAGE_URL;
-  const isConfigured = () => (config.chatgpt?.status().mode === 'chatgpt' ? config.chatgpt.status().configured : config.provider === 'nvidia' && !!config.key?.trim()) && !!imageKey && (!cloudflare || !!accountId);
+  const nativeImageModel = cloudflare ? CLOUDFLARE_IMAGE_MODEL : COVER_IMAGE_MODEL;
+  const useCLI = () => config.chatgpt?.status().mode === 'codex';
+  const imageUsage = await createImageUsageLog({ directory: dependencies.usageDirectory, provider: () => useCLI() ? 'codex' : imageProvider, accountId });
+  const imageUrl = cloudflare ? `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${nativeImageModel}` : COVER_IMAGE_URL;
+  const isConfigured = () => useCLI() ? config.codex.status().configured && config.codex.status().imageAvailable : (config.chatgpt?.status().mode === 'chatgpt' ? config.chatgpt.status().configured : config.provider === 'nvidia' && !!config.key?.trim()) && !!imageKey && (!cloudflare || !!accountId);
   const fetcher = dependencies.fetch || fetch;
   async function post(url, key, body, signal, attemptId, maxBytes, traceId, stage, onResponse) {
     if (signal.aborted) throw new CoverError('coverStopped');
@@ -92,7 +94,7 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
       await debug?.write(traceId, 'provider.failed', { stage, category: signal.aborted ? 'aborted' : 'network' });
       throw new CoverError(signal.aborted ? 'coverStopped' : 'coverUnavailable');
     }
-    await debug?.write(traceId, 'provider.response', { stage, provider, model: stage === 'image' ? imageModel : CHAT_MODEL, status: response.status, contentType: response.headers.get('content-type'), requestId: response.headers.get('x-request-id') });
+    await debug?.write(traceId, 'provider.response', { stage, provider, model: stage === 'image' ? nativeImageModel : CHAT_MODEL, status: response.status, contentType: response.headers.get('content-type'), requestId: response.headers.get('x-request-id') });
     await onResponse?.(response.status);
     await usage.response(attemptId, provider, response.status, null);
     let data;
@@ -101,10 +103,13 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
     await usage.response(attemptId, provider, response.status, data);
     return data;
   }
-  return { get configured() { return isConfigured(); }, imageModel, imageUsage, async run(input, signal, traceId) {
+  return { get configured() { return isConfigured(); }, get imageModel() { return useCLI() ? CODEX_IMAGE_MODEL : nativeImageModel; }, imageUsage, async run(input, signal, traceId) {
+    const useCodex = useCLI();
     const useChatGPT = config.chatgpt?.status().mode === 'chatgpt';
-    const textProvider = useChatGPT ? 'chatgpt' : 'nvidia';
-    const textModel = useChatGPT ? CHATGPT_MODEL : CHAT_MODEL;
+    const textProvider = useCodex ? 'codex' : useChatGPT ? 'chatgpt' : 'nvidia';
+    const textModel = useCodex || useChatGPT ? CHATGPT_MODEL : CHAT_MODEL;
+    const selectedImageProvider = useCodex ? 'codex' : imageProvider;
+    const imageModel = useCodex ? CODEX_IMAGE_MODEL : nativeImageModel;
     const scene = input?.purpose === 'reading_scene';
     const journal = scene ? undefined : debug;
     let request;
@@ -113,7 +118,7 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
     const attempt = async (purpose, model, work) => {
       if (signal.aborted) throw new CoverError('coverStopped');
       const isImage = purpose.endsWith('_image');
-      const id = await usage.start({ traceId, attempt: isImage ? 2 : 1, purpose, provider: isImage ? imageProvider : textProvider, model });
+      const id = await usage.start({ traceId, attempt: isImage ? 2 : 1, purpose, provider: isImage ? selectedImageProvider : textProvider, model });
       try {
         const result = await work(id);
         if (signal.aborted) throw new CoverError('coverStopped');
@@ -130,14 +135,14 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
         response_format: scene ? scenes.sceneResponseFormat(request) : { type: 'json_schema', json_schema: { name: 'cover_brief', strict: true, schema: { type: 'object', additionalProperties: false,
           required: fields, properties: Object.fromEntries(fields.map(field => [field, shape])) } } } };
       await journal?.write(traceId, 'brief.request', { provider: textProvider, model: textModel, messages: body.messages, sourceCount: request.sources.length, coverage: request.coverage,
-        parameters: useChatGPT ? { stream: true, store: false, reasoning: CHATGPT_EFFORT[scene ? 'scene_plan' : 'cover_brief'], responseFormat: body.response_format } : { stream: body.stream, maxOutputTokens: body.max_tokens, temperature: body.temperature, chatTemplate: body.chat_template_kwargs, responseFormat: body.response_format } });
+        parameters: useCodex || useChatGPT ? { transport: useCodex ? 'codex-cli-stdio' : 'https-responses', stream: true, store: false, reasoning: CHATGPT_EFFORT[scene ? 'scene_plan' : 'cover_brief'], responseFormat: body.response_format } : { stream: body.stream, maxOutputTokens: body.max_tokens, temperature: body.temperature, chatTemplate: body.chat_template_kwargs, responseFormat: body.response_format } });
       let finishReason, content, parsedGPT;
-      if (useChatGPT) {
+      if (useChatGPT || useCodex) {
         try {
-          parsedGPT = await config.chatgpt.complete(body.messages, body.response_format, scene ? 'scene_plan' : 'cover_brief', signal, {
+          parsedGPT = await (useCodex ? config.codex : config.chatgpt).complete(body.messages, body.response_format, scene ? 'scene_plan' : 'cover_brief', signal, {
             request: requestBody => journal?.write(traceId, 'brief.request_parameters', { body: requestBody }),
-            headers: status => usage.response(id, 'chatgpt', status, null),
-            usage: data => usage.response(id, 'chatgpt', 200, data),
+            headers: status => usage.response(id, textProvider, status, null),
+            usage: data => usage.response(id, textProvider, useCodex ? null : 200, data),
             content: text => { content = text; },
           });
           finishReason = 'stop';
@@ -162,7 +167,7 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
       }
       try {
         let parsed;
-        try { parsed = useChatGPT ? parsedGPT : JSON.parse(content); }
+        try { parsed = useChatGPT || useCodex ? parsedGPT : JSON.parse(content); }
         catch { throw new CoverError('coverInvalid', typeof content === 'string' ? 'brief_json_invalid' : 'brief_content_missing'); }
         let validated;
         if (scene) {
@@ -185,14 +190,14 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
     const image = await attempt(scene ? 'scene_image' : 'cover_image', imageModel, async id => {
       // FormData normalizes text line endings. Canonicalize first so the private
       // prompt journal records the exact text the remote multipart parser sees.
-      const parameters = cloudflare ? { prompt: prompt.replace(/\r?\n/g, '\r\n'), width: 1024, height: 1024 }
+      const parameters = useCodex ? { prompt, width: 1024, height: 1024 } : cloudflare ? { prompt: prompt.replace(/\r?\n/g, '\r\n'), width: 1024, height: 1024 }
         : { prompt, mode: 'base', image: null, steps: 4, width: 1024, height: 1024, samples: 1, cfg_scale: 0 };
       let body = parameters;
-      if (cloudflare) {
+      if (cloudflare && !useCodex) {
         body = new FormData();
         for (const [name, value] of Object.entries(parameters)) body.set(name, String(value));
       }
-      await journal?.write(traceId, 'image.request', { provider: imageProvider, model: imageModel, encoding: cloudflare ? 'multipart/form-data' : 'application/json', ...parameters });
+      await journal?.write(traceId, 'image.request', { provider: selectedImageProvider, model: imageModel, encoding: useCodex ? 'codex-cli-stdio' : cloudflare ? 'multipart/form-data' : 'application/json', ...parameters });
       if (signal.aborted) throw new CoverError('coverStopped');
       const imageId = await imageUsage.start({ traceId, purpose: scene ? 'scene_image' : 'cover_image', model: imageModel, usageId: id });
       let decoded, dispatched = false;
@@ -203,8 +208,19 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
           dispatched = true;
           return post(imageUrl, imageKey, body, signal, id, 12_500_000, traceId, 'image', status => imageUsage.response(imageId, status));
         };
-        const data = await trackedFetch();
-        decoded = cloudflare ? decodeCloudflareImage(data) : decodeCoverImage(data);
+        if (useCodex) {
+          dispatched = true;
+          let base64;
+          try { base64 = await config.codex.image(prompt, signal, { usage: data => usage.response(id, 'codex', null, data) }); }
+          catch (error) { throw error instanceof ChatGPTError ? new CoverError(error.key, error.reason) : error; }
+          decoded = decodeCoverImage({ artifacts: [{ base64 }] });
+          const bytes = Buffer.from(base64, 'base64');
+          // Native tool output still obeys the existing 1024-square contract.
+          if (decoded.mime !== 'image/png' || bytes.length < 24 || bytes.readUInt32BE(16) !== 1024 || bytes.readUInt32BE(20) !== 1024) throw new CoverError('coverInvalid', 'image_dimensions');
+        } else {
+          const data = await trackedFetch();
+          decoded = cloudflare ? decodeCloudflareImage(data) : decodeCoverImage(data);
+        }
         await imageUsage.finish(imageId, 'provider_image_received', true);
       } catch (error) {
         await imageUsage.response(imageId, error?.httpStatus ?? null);

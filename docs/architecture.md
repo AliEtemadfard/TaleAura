@@ -1,5 +1,7 @@
 # Technical architecture
 
+**Unified CLI adapter, implemented 2026-12-10:** [Codex CLI integration](codex-cli.md) adds `codex-provider.mjs` using private app-server stdio, isolated CLI-managed login, ephemeral read-only threads, exact Luna schema output and native image-generation items. One persisted `codex` selection controls all stages; no external image credentials are needed. Shared prompts, retrieval, validators, decisions and persistence guards remain. Provider-scoped image metadata uses one serialized ledger. The direct Responses image limitation below is specific to that older text route. Synthetic integration and real CLI initialization/capability checks pass; live login/image output and browser behavior remain **NOT TESTED**.
+
 ## Optional ChatGPT text adapter (implemented, 2026-12-09)
 
 The loopback relay now also offers [Sign in with ChatGPT](chatgpt.md) from settings. `chatgpt-provider.mjs` handles official public-client OAuth, verified identity/scopes, separate registrations, account catalog checks and bounded Responses SSE. `chatgpt-storage.mjs` protects ignored local credentials with current-user DPAPI on Windows or owner-only files elsewhere. The exact model is `gpt-6-luna`; answer/scene effort is medium and cover-brief effort is low. Existing messages/schemas, validation, relevance repair, persistence and source/ownership gates are retained. Only the transport and explicit text-provider selection change. Auth state never enters the browser or content journals. Existing single-request deadlines and no network retry/fallback remain.

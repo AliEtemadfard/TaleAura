@@ -4,7 +4,7 @@ import { askCompanion, buildRequest, companionBoundary, comparePosition, Compani
 import { clearConversation, getBook, getChatState, getCompanionSnapshot, saveChatTurn, setBoundary, subscribeCompanion, type Book } from './storage';
 import { answerValidationMessage, parsePage, translator, type Language, type MessageKey } from './i18n';
 
-const errorKeys = new Set<MessageKey>(['chatSetup', 'chatUnavailable', 'chatBusy', 'chatTimeout', 'chatInvalidAnswer', 'chatInvalidRequest', 'chatStale', 'chatSelectionOutside', 'chatNoText', 'chatQuestionLimit', 'chatBoundaryError', 'chatStorageError', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatModelUnavailable', 'chatGatewayDenied', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError']);
+const errorKeys = new Set<MessageKey>(['chatSetup', 'chatUnavailable', 'chatBusy', 'chatTimeout', 'chatInvalidAnswer', 'chatInvalidRequest', 'chatStale', 'chatSelectionOutside', 'chatNoText', 'chatQuestionLimit', 'chatBoundaryError', 'chatStorageError', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatModelUnavailable', 'chatGatewayDenied', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError', 'codexMissing', 'codexUnavailable', 'codexImageUnavailable', 'codexChatGPTRequired']);
 export default function CompanionPanel({ book, pageIndex, language, selection, removeSelection, showSource, open, close }: {
   open: boolean; close: () => void; book: Book; pageIndex: number; language: Language; selection: Selection | null; removeSelection: () => void; showSource: (page: number) => void;
 }) {
@@ -12,7 +12,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
   const number = (n: number) => new Intl.NumberFormat(language).format(n);
   const [state, setState] = useState<Snapshot | null>(null);
   const [configured, setConfigured] = useState<boolean | null>(null);
-  const [provider, setProvider] = useState<'nvidia' | 'openrouter' | 'ollama' | 'chatgpt'>('nvidia');
+  const [provider, setProvider] = useState<'nvidia' | 'openrouter' | 'ollama' | 'chatgpt' | 'codex'>('nvidia');
   const [debugLog, setDebugLog] = useState<'off' | 'enabled' | 'unavailable'>('off');
   const [rangeOpen, setRangeOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -78,7 +78,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
     try {
       const response = await fetch('/api/companion/status', { cache: 'no-store' });
       const data = await response.json();
-      if (alive.current) { setConfigured(response.ok && data.configured === true); setProvider(data.provider === 'chatgpt' ? 'chatgpt' : data.provider === 'ollama' ? 'ollama' : data.provider === 'openrouter' ? 'openrouter' : 'nvidia'); setDebugLog(data.debugLog === 'enabled' ? 'enabled' : data.debugLog === 'unavailable' ? 'unavailable' : 'off'); }
+      if (alive.current) { setConfigured(response.ok && data.configured === true); setProvider(data.provider === 'codex' ? 'codex' : data.provider === 'chatgpt' ? 'chatgpt' : data.provider === 'ollama' ? 'ollama' : data.provider === 'openrouter' ? 'openrouter' : 'nvidia'); setDebugLog(data.debugLog === 'enabled' ? 'enabled' : data.debugLog === 'unavailable' ? 'unavailable' : 'off'); }
     } catch { if (alive.current) setConfigured(false); }
   }
   useEffect(() => {
@@ -217,11 +217,11 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
   return <section id="companion-panel" ref={panelRef} className="companion-panel" hidden={!open} tabIndex={-1} aria-labelledby="companion-heading" onKeyDown={event => {
     if (event.key === 'Escape') { event.preventDefault(); close(); }
   }}>
-    <header className="companion-header"><span className="companion-avatar"><Icon name="spark" size={24} /></span><div><h2 id="companion-heading">{t('companion')}</h2><button className="provider-label" aria-expanded={helpOpen} aria-controls="companion-help" onClick={() => setHelpOpen(!helpOpen)}>{t(provider === 'chatgpt' ? 'gptUsingPlan' : provider === 'ollama' ? 'chatProviderLocal' : 'chatProviderRemote', { provider: provider === 'nvidia' ? 'NVIDIA' : 'OpenRouter' })}</button></div><button className="icon-button" aria-label={t('closeCompanion')} title={t('closeCompanion')} onClick={close}><Icon name="close" size={19} /></button></header>
+    <header className="companion-header"><span className="companion-avatar"><Icon name="spark" size={24} /></span><div><h2 id="companion-heading">{t('companion')}</h2><button className="provider-label" aria-expanded={helpOpen} aria-controls="companion-help" onClick={() => setHelpOpen(!helpOpen)}>{t(provider === 'codex' ? 'codexUsing' : provider === 'chatgpt' ? 'gptUsingPlan' : provider === 'ollama' ? 'chatProviderLocal' : 'chatProviderRemote', { provider: provider === 'nvidia' ? 'NVIDIA' : 'OpenRouter' })}</button></div><button className="icon-button" aria-label={t('closeCompanion')} title={t('closeCompanion')} onClick={close}><Icon name="close" size={19} /></button></header>
     <div className="companion-range"><button className="range-chip" aria-expanded={rangeOpen} aria-controls="companion-range" onClick={() => setRangeOpen(!rangeOpen)}><Icon name="book" size={16} /><span>{hasBoundary ? t(K.offset > 0 ? 'boundaryPartial' : 'rangeShort', { page: number(K.pdf_page_index + (K.offset > 0 ? 1 : 0)) }) : t('rangeNone')}</span><Icon name="settings" size={15} /></button><button className="icon-button" title={t('companionHelp')} aria-label={t('companionHelp')} aria-expanded={helpOpen} aria-controls="companion-help" onClick={() => setHelpOpen(!helpOpen)}><Icon name="info" size={18} /></button></div>
     <div className="companion-scroll" ref={historyRef}>
-      {helpOpen && <div id="companion-help" className="companion-info"><h3>{t('companionHelp')}</h3><p className="small muted">{t(provider === 'chatgpt' ? 'chatPrivacyGPT' : provider === 'nvidia' ? 'chatPrivacyNvidia' : provider === 'openrouter' ? 'chatPrivacyRemote' : 'chatPrivacy')}</p><p className="small muted">{t('chatSessionHelp', { page: number(pageIndex + 1) })}</p><p className="small muted" role="status">{t('chatMemoryStatus', { count: number(memoryCount) })}</p></div>}
-      {provider === 'chatgpt' && <a className="small" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">{t('gptManageUsage')}</a>}
+      {helpOpen && <div id="companion-help" className="companion-info"><h3>{t('companionHelp')}</h3><p className="small muted">{t(['chatgpt', 'codex'].includes(provider) ? 'chatPrivacyGPT' : provider === 'nvidia' ? 'chatPrivacyNvidia' : provider === 'openrouter' ? 'chatPrivacyRemote' : 'chatPrivacy')}</p><p className="small muted">{t('chatSessionHelp', { page: number(pageIndex + 1) })}</p><p className="small muted" role="status">{t('chatMemoryStatus', { count: number(memoryCount) })}</p></div>}
+      {['chatgpt', 'codex'].includes(provider) && <a className="small" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">{t('gptManageUsage')}</a>}
       {rangeOpen && <div id="companion-range" className="companion-info"><p className="small muted">{t('boundaryHelp')}</p><div className="text-panel-tools"><button className="quiet-button" disabled={boundaryPending || clearing || pageIndex + 1 < K.pdf_page_index || boundaryBlocked} onClick={() => setBoundaryForm('confirm')}>{t('confirmRead')}</button><button className="text-button small" disabled={boundaryPending || clearing || boundaryBlocked} onClick={() => { setBoundaryInput(String(K.pdf_page_index)); setBoundaryForm('correct'); }}>{t('correctBoundary')}</button></div></div>}
       {boundaryForm && !boundaryBlocked && <form className="boundary-form" onSubmit={event => { event.preventDefault(); void changeBoundary(); }}>
         {boundaryForm === 'confirm' ? <p>{t('confirmPrefix', { page: number(pageIndex + 1) })}</p> : <label>{t('boundaryPage')}<input type="text" inputMode="numeric" dir="ltr" value={boundaryInput} onChange={event => setBoundaryInput(event.target.value)} /></label>}
@@ -229,7 +229,7 @@ export default function CompanionPanel({ book, pageIndex, language, selection, r
       </form>}
       {boundaryBlocked && !boundaryPending && <button className="quiet-button" onClick={() => void retryBoundary()}>{t('reloadBoundary')}</button>}
       {clearPrompt && <div className="boundary-form"><p>{t('chatClearConfirm')}</p><button className="danger-button" disabled={clearing} onClick={() => void clear()}>{t('chatConfirmClear')}</button><button className="text-button" disabled={clearing} onClick={() => setClearPrompt(false)}>{t('cancelAction')}</button></div>}
-      {configured === false && <p className="inline-notice" role="status">{t(provider === 'chatgpt' ? 'gptSignInRequired' : provider === 'ollama' ? 'chatSetupLocal' : 'chatSetup')}</p>}
+      {configured === false && <p className="inline-notice" role="status">{t(['chatgpt', 'codex'].includes(provider) ? 'gptSignInRequired' : provider === 'ollama' ? 'chatSetupLocal' : 'chatSetup')}</p>}
       {gated && <p className="small muted inline-notice">{t('chatGated')}</p>}
       {visible.length === 0 && !pending && <div className="companion-empty"><div className="welcome-orb"><Icon name="spark" size={34} /></div><h3>{t(hasBoundary ? 'companionGreeting' : 'companionWelcome')}</h3><p>{t(hasBoundary ? 'companionIntro' : 'chatEmpty')}</p>{!hasBoundary && <button className="primary-button" disabled={boundaryPending || boundaryBlocked || clearing || !identity} onClick={() => setBoundaryForm('confirm')}><Icon name="check" size={18} />{t('confirmRead')}</button>}</div>}
       <div className="chat-history" aria-label={t('companion')}>

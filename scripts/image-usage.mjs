@@ -11,9 +11,11 @@ export const IMAGE_RATE = { model: '@cf/black-forest-labs/flux-2-klein-4b', neur
 export async function createImageUsageLog({ directory, provider, accountId = '' } = {}) {
   const folder = directory || fileURLToPath(new URL('../.local', import.meta.url));
   const path = resolve(folder, 'image-usage.json');
-  const scope = createHash('sha256').update(`${provider}:${accountId}`).digest('hex').slice(0, 16);
+  const selectedProvider = () => typeof provider === 'function' ? provider() : provider;
+  const scopeOf = () => createHash('sha256').update(`${selectedProvider()}:${accountId}`).digest('hex').slice(0, 16);
   let ledger = { version: 1, calls: [] }, queue = Promise.resolve(), state = 'enabled';
   const summary = () => {
+    const provider = selectedProvider(), scope = scopeOf();
     const day = new Date().toISOString().slice(0, 10);
     const today = ledger.calls.filter(c => (c.scope === scope || (c.scope === null && c.provider === provider)) && c.dispatchedAt?.startsWith(day) && c.outcome !== 'cancelled_before_dispatch');
     const cloud = today.filter(c => c.provider === 'cloudflare' && c.model === IMAGE_RATE.model);
@@ -60,6 +62,7 @@ export async function createImageUsageLog({ directory, provider, accountId = '' 
     summary,
     async start({ traceId, purpose, model, usageId }) {
       const id = randomUUID();
+      const provider = selectedProvider(), scope = scopeOf();
       await mutate(() => ledger.calls.push({ id, traceId, usageId, scope, purpose, provider, model, dispatchedAt: new Date().toISOString(),
         width: 1024, height: 1024, httpStatus: null, outcome: 'pending', generated: null, actualCostUsd: null,
         estimatedNeurons: provider === 'cloudflare' ? IMAGE_RATE.neurons : null,

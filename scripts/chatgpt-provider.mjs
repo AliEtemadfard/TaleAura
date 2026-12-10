@@ -37,7 +37,7 @@ export async function createChatGPT(config = {}, dependencies = {}) {
   let lastError = null;
   try {
     state = await storage.read();
-    if (state && (state.version !== 1 || !/^urn:uuid:[a-f0-9-]{36}$/.test(state.hostId) || !Array.isArray(state.accounts) || state.accounts.length > 12 || !['configured', 'chatgpt'].includes(state.mode) || state.accounts.some(a => !a || typeof a.id !== 'string' || typeof a.clientId !== 'string' || typeof a.subject !== 'string' || !Array.isArray(a.scopes)))) throw new Error('credential-storage');
+    if (state && (state.version !== 1 || !/^urn:uuid:[a-f0-9-]{36}$/.test(state.hostId) || !Array.isArray(state.accounts) || state.accounts.length > 12 || !['configured', 'chatgpt', 'codex'].includes(state.mode) || state.accounts.some(a => !a || typeof a.id !== 'string' || typeof a.clientId !== 'string' || typeof a.subject !== 'string' || !Array.isArray(a.scopes)))) throw new Error('credential-storage');
   } catch { unavailable = true; state = null; }
   state ||= { version: 1, hostId: `urn:uuid:${randomUUID()}`, mode: unavailable ? 'chatgpt' : 'configured', activeId: null, accounts: [], welcomed: false };
   const selected = () => state.accounts.find(a => a.id === state.activeId);
@@ -171,7 +171,7 @@ export async function createChatGPT(config = {}, dependencies = {}) {
     async select(mode, id) { return serial(async () => {
       if (pending) fail('chatBusy');
       const account = state.accounts.find(a => a.id === id);
-      if (!['configured', 'chatgpt'].includes(mode) || (mode === 'chatgpt' && !permitted(account))) fail('gptSignInRequired');
+      if (!['configured', 'chatgpt', 'codex'].includes(mode) || (mode === 'chatgpt' && !permitted(account))) fail('gptSignInRequired');
       await save({ ...state, mode, ...(mode === 'chatgpt' ? { activeId: id } : {}) }); epoch++; lastError = null; return status();
     }); },
     async refreshModels() {

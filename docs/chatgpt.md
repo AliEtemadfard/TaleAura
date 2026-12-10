@@ -1,5 +1,7 @@
 # Optional ChatGPT plan connection
 
+**Superseding user clarification, 2026-12-10:** the requested one-login text-and-image workflow is now implemented through [Codex CLI](codex-cli.md). Choose **Codex CLI · text and images** in settings. The direct Responses connection below remains an explicit text-only alternative; its native-image limitation does not describe the CLI mode.
+
 Status: **Implemented, 2026-12-09**. **Confirmed:** an optional settings login for personal local tests with the fixed **GPT-6 Luna** (`gpt-6-luna`) model. This changes the text provider for companion answers, concise whole-book cover briefs and reading-scene plans. Existing retrieval, prompts, schemas, source/overlap checks, two permitted relevance corrections, visual-memory repair, generate/reuse decisions and book/instance/generation/K/view/epoch guards are retained. The text transport necessarily changes from NVIDIA Chat Completions to OpenAI Responses; the product logic is unchanged.
 
 **Limitation:** [ChatGPT plan usage currently excludes image generation](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations). Luna produces text and visual directions; the actual image still uses the explicitly configured Cloudflare or NVIDIA image service, its own credentials and quota. Signing in does not supply image credentials or promise ChatGPT image quality. No automatic alternative model, image provider, paid API fallback or billing change is implemented.

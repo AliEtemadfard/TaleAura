@@ -8,6 +8,7 @@ import { createUsageLog } from './companion-usage.mjs';
 import { createCoverProvider, CoverError } from './cover-provider.mjs';
 import { createCoverDebugLog } from './cover-debug.mjs';
 import { createChatGPT, CHATGPT_MODEL, ChatGPTError } from './chatgpt-provider.mjs';
+import { createCodex } from './codex-provider.mjs';
 
 const MAX_BODY = 100_000;
 export const NVIDIA_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
@@ -78,20 +79,21 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
   const usage = await createUsageLog({ directory: dependencies.usageDirectory });
   const coverDebug = await createCoverDebugLog({ directory: dependencies.coverDebugDirectory, secrets });
   const chatgpt = await createChatGPT({ dispatcher }, { directory: dependencies.authDirectory || dependencies.usageDirectory, ...(dependencies.chatgpt || {}) });
-  const selectedProvider = () => chatgpt.status().mode === 'chatgpt' ? 'chatgpt' : providerName;
-  const covers = await createCoverProvider({ ...config, provider: providerName, chatgpt }, dependencies, usage, dispatcher, coverDebug);
+  const codex = await createCodex({ executable: config.codexExecutable, proxy: config.proxy }, dependencies.codex || {});
+  const selectedProvider = () => ['chatgpt', 'codex'].includes(chatgpt.status().mode) ? chatgpt.status().mode : providerName;
+  const covers = await createCoverProvider({ ...config, provider: providerName, chatgpt, codex }, dependencies, usage, dispatcher, coverDebug);
   const origins = new Set(['http://127.0.0.1:5173', 'http://localhost:5173', 'http://127.0.0.1:4173', 'http://localhost:4173']);
   const coverClientEvents = new Set(['client.image_decoded', 'client.cover_saved', 'client.cover_rendered', 'client.cover_failed']);
-  const coverErrors = new Set(['coverSetup', 'coverNoText', 'coverInvalid', 'coverUnavailable', 'coverInterrupted', 'chatRateLimit', 'chatCredentials', 'chatGatewayDenied', 'chatProviderDenied', 'chatModelUnavailable', 'chatBusy', 'chatTimeout', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError']);
+  const coverErrors = new Set(['coverSetup', 'coverNoText', 'coverInvalid', 'coverUnavailable', 'coverInterrupted', 'chatRateLimit', 'chatCredentials', 'chatGatewayDenied', 'chatProviderDenied', 'chatModelUnavailable', 'chatBusy', 'chatTimeout', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError', 'codexMissing', 'codexUnavailable', 'codexImageUnavailable', 'codexChatGPTRequired']);
   let busy = false, authBusy = false;
   const provider = dependencies.provider || (async (messages, signal, traceId, attemptId, attempt, selected) => {
-    if (selected === 'chatgpt') {
+    if (selected === 'chatgpt' || selected === 'codex') {
       try {
-        return await chatgpt.complete(messages, service.modelResponseFormat(messages), 'answer', signal, {
-          request: body => debug.write(traceId, 'provider.request', { attempt, provider: 'chatgpt', url: 'https://api.openai.com/v1/responses', method: 'POST', body }),
-          headers: status => usage.response(attemptId, 'chatgpt', status, null),
-          usage: data => usage.response(attemptId, 'chatgpt', 200, data),
-          content: text => debug.write(traceId, 'provider.response_body', { attempt, provider: 'chatgpt', complete: true, body: { output_text: text } }),
+        return await (selected === 'codex' ? codex : chatgpt).complete(messages, service.modelResponseFormat(messages), 'answer', signal, {
+          request: body => debug.write(traceId, 'provider.request', { attempt, provider: selected, transport: selected === 'codex' ? 'codex-cli-stdio' : 'https-responses', body }),
+          headers: status => usage.response(attemptId, selected, status, null),
+          usage: data => usage.response(attemptId, selected, selected === 'codex' ? null : 200, data),
+          content: text => debug.write(traceId, 'provider.response_body', { attempt, provider: selected, complete: true, body: { output_text: text } }),
         });
       } catch (error) { if (error instanceof ChatGPTError) throw new service.CompanionError(error.key, error.reason); throw error; }
     }
@@ -144,7 +146,27 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     };
     // Host checking blocks DNS rebinding; Origin + JSON blocks cross-site POSTs.
     if (!/^((127\.0\.0\.1)|(localhost)):\d+$/.test(req.headers.host || '')) return send(403, { error: 'chatUnavailable' });
-    if (req.url === '/api/companion/status' && req.method === 'GET') return send(200, { service: 'taleaura-companion', configured: selectedProvider() === 'chatgpt' ? chatgpt.status().configured : configured, provider: selectedProvider(), ...(selectedProvider() === 'chatgpt' ? { model: CHATGPT_MODEL } : {}), coversConfigured: covers.configured, ...(debug.requested ? { debugLog: debug.status() } : {}) });
+    if (req.url === '/api/companion/status' && req.method === 'GET') {
+      if (selectedProvider() === 'codex') await codex.check();
+      return send(200, { service: 'taleaura-companion', configured: selectedProvider() === 'codex' ? codex.status().configured : selectedProvider() === 'chatgpt' ? chatgpt.status().configured : configured, provider: selectedProvider(), ...(['chatgpt', 'codex'].includes(selectedProvider()) ? { model: CHATGPT_MODEL } : {}), coversConfigured: covers.configured, ...(debug.requested ? { debugLog: debug.status() } : {}) });
+    }
+    if (req.url === '/api/companion/codex/status' && req.method === 'GET') return send(200, { ...await codex.check(), busy: busy || authBusy });
+    if (req.url?.startsWith('/api/companion/codex/') && req.method === 'POST') {
+      if (!origins.has(req.headers.origin) || req.headers['content-type'] !== 'application/json') return send(403, { error: 'chatUnavailable' });
+      if (busy || authBusy) return send(409, { error: 'chatBusy' });
+      authBusy = true;
+      try {
+        const input = await readJson(req, 1000);
+        if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length) return send(400, { error: 'chatInvalidRequest' });
+        if (selectedProvider() !== 'codex') return send(400, { error: 'codexSelectFirst' });
+        if (req.url === '/api/companion/codex/login') return send(200, await codex.login());
+        if (req.url === '/api/companion/codex/cancel') { await codex.cancel(); return send(200, codex.status()); }
+        if (req.url === '/api/companion/codex/logout') { await codex.logout(); return send(200, codex.status()); }
+        if (req.url === '/api/companion/codex/models') return send(200, await codex.refreshModels());
+        return send(404, { error: 'chatUnavailable' });
+      } catch (error) { return send(400, { error: error instanceof ChatGPTError ? error.key : 'codexUnavailable' }); }
+      finally { authBusy = false; }
+    }
     if (req.url === '/api/companion/chatgpt/status' && req.method === 'GET') return send(200, { ...chatgpt.status(), configuredProvider: providerName, imageProvider: config.imageProvider || 'nvidia', busy: busy || authBusy });
     // The local launch binds OAuth to an HttpOnly cookie on the exact callback
     // host, including when Vite itself is visited through localhost.
@@ -223,12 +245,13 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     const isScene = req.url === '/api/companion/scene';
     const isMedia = isCover || isScene;
     const requestProvider = selectedProvider();
-    const requestModel = requestProvider === 'chatgpt' ? CHATGPT_MODEL : model;
-    const gptStatus = requestProvider === 'chatgpt' ? chatgpt.status() : null;
+    if (requestProvider === 'codex') await codex.check();
+    const requestModel = ['chatgpt', 'codex'].includes(requestProvider) ? CHATGPT_MODEL : model;
+    const gptStatus = requestProvider === 'codex' ? codex.status() : requestProvider === 'chatgpt' ? chatgpt.status() : null;
     if (isMedia ? !covers.configured : !(gptStatus ? gptStatus.configured : configured)) {
       const error = gptStatus && !gptStatus.configured
-        ? gptStatus.error === 'gptStorageError' ? 'gptStorageError' : gptStatus.connected ? 'chatModelUnavailable' : 'gptSignInRequired'
-        : isMedia ? 'coverSetup' : 'chatSetup';
+        ? ['gptStorageError', 'codexMissing', 'codexUnavailable', 'codexChatGPTRequired'].includes(gptStatus.error) ? gptStatus.error : gptStatus.connected ? 'chatModelUnavailable' : 'gptSignInRequired'
+        : requestProvider === 'codex' && isMedia ? 'codexImageUnavailable' : isMedia ? 'coverSetup' : 'chatSetup';
       return send(503, { error });
     }
     if (busy || authBusy) return send(429, { error: 'chatBusy' });
@@ -298,12 +321,12 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
       }
       if (attemptId) await usage.finish(attemptId, { validation: error instanceof service.CompanionError && error.key === 'chatInvalidAnswer' ? `rejected_${error.reason || 'schema'}` : 'not_validated' });
       if (error instanceof service.CompanionError && error.key === 'chatInvalidAnswer') console.warn(`[companion] ${providerName}: answer rejected (${error.reason || 'schema'})`);
-      const key = error instanceof service.CompanionError && ['chatInvalidAnswer', 'chatInvalidRequest', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatGatewayDenied', 'chatModelUnavailable', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError'].includes(error.key) ? error.key : controller.signal.aborted ? 'chatTimeout' : 'chatUnavailable';
+      const key = error instanceof service.CompanionError && ['chatInvalidAnswer', 'chatInvalidRequest', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatGatewayDenied', 'chatModelUnavailable', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError', 'codexMissing', 'codexUnavailable', 'codexChatGPTRequired', 'codexImageUnavailable'].includes(error.key) ? error.key : controller.signal.aborted ? 'chatTimeout' : 'chatUnavailable';
       await debug.write(traceId, 'relay.rejected', { error: key, reason: error instanceof service.CompanionError ? error.reason : undefined, exceptionType: error?.name, networkCode: error?.cause?.code, aborted: controller.signal.aborted, deliveryPossible: !res.destroyed });
       send(key === 'chatInvalidRequest' ? 400 : 502, { error: key, ...(key === 'chatInvalidAnswer' ? { reason: error.reason || 'schema' } : {}) });
     } finally { clearTimeout(timeout); res.off('close', disconnected); busy = false; }
   });
-  server.once('close', () => { chatgpt.close(); void dispatcher?.destroy().catch(() => {}); void debug.flush(); void usage.flush(); void coverDebug.flush(); void covers.imageUsage.flush(); });
+  server.once('close', () => { codex.close(); chatgpt.close(); void dispatcher?.destroy().catch(() => {}); void debug.flush(); void usage.flush(); void coverDebug.flush(); void covers.imageUsage.flush(); });
   return server;
 }
 
@@ -312,6 +335,7 @@ export async function createConfiguredCompanionServer() {
   // Explicit selection wins; preserve older provider-specific configurations.
   const provider = process.env.TALEAURA_AI_PROVIDER || (process.env.TALEAURA_NVIDIA_API_KEY || process.env.NVIDIA_API_KEY ? 'nvidia' : process.env.TALEAURA_OLLAMA_MODEL ? 'ollama' : process.env.TALEAURA_OPENROUTER_API_KEY ? 'openrouter' : 'nvidia');
   return createCompanionServer({ provider, url: process.env.TALEAURA_OLLAMA_URL, proxy: process.env.TALEAURA_HTTPS_PROXY, debug: process.env.TALEAURA_DEBUG_LOG === '1',
+    codexExecutable: process.env.TALEAURA_CODEX_CLI,
     imageKey: process.env.TALEAURA_NVIDIA_IMAGE_API_KEY,
     imageProvider: process.env.TALEAURA_IMAGE_PROVIDER,
     cloudflareKey: process.env.TALEAURA_CLOUDFLARE_API_TOKEN,

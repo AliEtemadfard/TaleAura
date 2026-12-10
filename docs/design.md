@@ -1,5 +1,7 @@
 # Experience and visual design
 
+**Unified CLI settings, implemented 2026-12-10:** [Codex CLI · text and images](codex-cli.md) is a single service choice and CLI-managed ChatGPT login. Luna text/native images share that connection; separate image controls are unnecessary in this mode. The older direct ChatGPT route is labeled text-only. Usage links and privacy disclosures distinguish Codex allowance from external image quotas. No reader/panel decision changes. Browser rendering and interaction remain **NOT TESTED**.
+
 ## Optional ChatGPT settings (implemented, 2026-12-09)
 
 **Confirmed:** add **AI service** to reading settings with **Continue with ChatGPT**, account selection, sign-out and an explicit switch back to the existing configured provider. The UI shows fixed GPT-6 Luna, the task reasoning levels, shared-plan usage, a usage-management link and the separate image-provider limitation. The companion identifies when ChatGPT plan usage is active. The new tab performs official OpenAI login; protected credentials remain in the relay. The first successful connection displays a plan-use confirmation inside settings. Reading position, PDF, language and all existing story decisions are preserved. Browser focus, popup/cookie behavior, RTL/LTR and responsiveness remain **NOT TESTED**. See [integration details](chatgpt.md).

@@ -68,8 +68,8 @@ export async function createUsageLog({ directory } = {}) {
       return mutate(() => {
         const call = ledger.calls.find(c => c.id === id); if (!call) return;
         call.httpStatus = status; call.transport = 'response';
-        const inputTokens = count(provider === 'ollama' ? data?.prompt_eval_count : provider === 'chatgpt' ? data?.usage?.input_tokens : data?.usage?.prompt_tokens);
-        const outputTokens = count(provider === 'ollama' ? data?.eval_count : provider === 'chatgpt' ? data?.usage?.output_tokens : data?.usage?.completion_tokens);
+        const inputTokens = count(provider === 'ollama' ? data?.prompt_eval_count : ['chatgpt', 'codex'].includes(provider) ? data?.usage?.input_tokens : data?.usage?.prompt_tokens);
+        const outputTokens = count(provider === 'ollama' ? data?.eval_count : ['chatgpt', 'codex'].includes(provider) ? data?.usage?.output_tokens : data?.usage?.completion_tokens);
         call.usage = { inputTokens, outputTokens, totalTokens: count(data?.usage?.total_tokens) ??
           (inputTokens !== null && outputTokens !== null ? count(inputTokens + outputTokens) : null) };
         // Only OpenRouter documents usage.cost as a USD credit charge. NVIDIA
