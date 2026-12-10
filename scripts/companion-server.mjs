@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ProxyAgent } from 'undici';
 import { randomUUID } from 'node:crypto';
-import { loadCompanion, loadI18n } from './load-companion.mjs';
+import { loadCompanion, loadCover, loadI18n } from './load-companion.mjs';
 import { createDebugLog, DEBUG_ID, UI_DEBUG_EVENTS } from './companion-debug.mjs';
 import { createUsageLog } from './companion-usage.mjs';
 import { createCoverProvider, CoverError } from './cover-provider.mjs';
@@ -47,6 +47,7 @@ async function boundedText(response, capture) {
 // Local, single-user relay. No remote storage, arbitrary URL proxy or live test double.
 export async function createCompanionServer(config = {}, dependencies = {}) {
   const service = await loadCompanion();
+  const { validIllustrationSize } = await loadCover();
   const { translator, en } = await loadI18n();
   const providerName = config.provider || (config.model ? 'ollama' : 'nvidia');
   if (!['ollama', 'openrouter', 'nvidia'].includes(providerName)) throw new Error('Choose nvidia, openrouter or ollama');
@@ -239,7 +240,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
         const { mime, width, height, error } = report.data;
         if (report.event === 'client.cover_failed') {
           if (!coverErrors.has(error) || Object.keys(report.data).some(key => key !== 'error')) return send(400, { error: 'chatInvalidRequest' });
-        } else if (!['image/png', 'image/jpeg'].includes(mime) || width !== 1024 || height !== 1024 || Object.keys(report.data).some(key => !['mime', 'width', 'height'].includes(key))) return send(400, { error: 'chatInvalidRequest' });
+        } else if (!['image/png', 'image/jpeg'].includes(mime) || !validIllustrationSize(width, height, 'codex/builtin-image-generation') || Object.keys(report.data).some(key => !['mime', 'width', 'height'].includes(key))) return send(400, { error: 'chatInvalidRequest' });
         await coverDebug.write(report.traceId, report.event, report.data);
         await covers.imageUsage.client(report.traceId, ({ 'client.image_decoded': 'decoded', 'client.cover_saved': 'saved', 'client.cover_rendered': 'rendered', 'client.cover_failed': 'failed' })[report.event]);
         return send(coverDebug.status() === 'enabled' ? 200 : 503, { saved: coverDebug.status() === 'enabled' });

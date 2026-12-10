@@ -20,7 +20,7 @@ function BookCover({ book, cover, small = false }: { book: Book; cover?: CoverRe
   }, [image]);
   const tone = [...book.id.slice(0, 12)].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 5;
   return <div className={`book-cover cover-tone-${tone} ${small ? 'cover-small' : ''} ${image ? 'cover-generated' : ''}`} aria-hidden="true">
-    {image && url?.image === image && <img className="cover-image" src={url.url} alt="" onLoad={() => cover && reportCoverDebug(cover.jobId, 'client.cover_rendered', { mime: image.type, width: 1024, height: 1024 })} />}
+    {image && url?.image === image && <img className="cover-image" src={url.url} alt="" onLoad={event => cover && reportCoverDebug(cover.jobId, 'client.cover_rendered', { mime: image.type, width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} />}
     <span className="cover-format">PDF <span>·</span> TaleAura</span>
     {!image && <div className="cover-ornament"><span /><Icon name="book" size={34} /><span /></div>}
     <bdi dir="auto" className="cover-title">{book.title}</bdi><span className="cover-rule" />

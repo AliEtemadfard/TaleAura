@@ -200,7 +200,7 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
       await journal?.write(traceId, 'image.request', { provider: selectedImageProvider, model: imageModel, encoding: useCodex ? 'codex-cli-stdio' : cloudflare ? 'multipart/form-data' : 'application/json', ...parameters });
       if (signal.aborted) throw new CoverError('coverStopped');
       const imageId = await imageUsage.start({ traceId, purpose: scene ? 'scene_image' : 'cover_image', model: imageModel, usageId: id });
-      let decoded, dispatched = false;
+      let decoded, dimensions, dispatched = false;
       try {
         if (signal.aborted) throw new CoverError('coverStopped');
         // Record HTTP status even when decoding fails; unknown charges are never zero.
@@ -215,18 +215,22 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
           catch (error) { throw error instanceof ChatGPTError ? new CoverError(error.key, error.reason) : error; }
           decoded = decodeCoverImage({ artifacts: [{ base64 }] });
           const bytes = Buffer.from(base64, 'base64');
-          // Native tool output still obeys the existing 1024-square contract.
-          if (decoded.mime !== 'image/png' || bytes.length < 24 || bytes.readUInt32BE(16) !== 1024 || bytes.readUInt32BE(20) !== 1024) throw new CoverError('coverInvalid', 'image_dimensions');
+          dimensions = decoded.mime === 'image/png' && bytes.subarray(12, 16).toString('ascii') === 'IHDR'
+            ? { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) } : null;
+          if (!dimensions || !service.validIllustrationSize(dimensions.width, dimensions.height, imageModel)) {
+            await journal?.write(traceId, 'image.rejected', { reason: 'image_dimensions', mime: decoded.mime, ...dimensions });
+            throw new CoverError('coverInvalid', 'image_dimensions');
+          }
         } else {
           const data = await trackedFetch();
           decoded = cloudflare ? decodeCloudflareImage(data) : decodeCoverImage(data);
         }
-        await imageUsage.finish(imageId, 'provider_image_received', true);
+        await imageUsage.finish(imageId, 'provider_image_received', true, dimensions);
       } catch (error) {
         await imageUsage.response(imageId, error?.httpStatus ?? null);
         await imageUsage.finish(imageId, !dispatched ? 'cancelled_before_dispatch' : signal.aborted ? 'aborted_outcome_unknown' : 'failed_outcome_unknown', !dispatched ? false : null); throw error;
       }
-      await journal?.write(traceId, 'image.validated', { model: imageModel, mime: decoded.mime, encodedBytes: decoded.base64.length, width: 1024, height: 1024 });
+      await journal?.write(traceId, 'image.validated', { model: imageModel, mime: decoded.mime, encodedBytes: decoded.base64.length, ...(dimensions || { width: 1024, height: 1024 }) });
       return decoded;
     });
     // Neither raw upstream payloads nor private reasoning are ever forwarded.

@@ -1,5 +1,7 @@
 # Product definition
 
+**Implemented image-size repair, 2026-12-10:** native Codex artwork can differ from its requested resolution. Covers and scenes accept bounded square PNGs (512–4096 pixels per side), preserve the original bytes and record actual dimensions; external-provider validation remains 1024-square. Two retained real Codex images decoded at 1254-square after local rejection by the former gate. Synthetic integration passes; repaired browser delivery remains **NOT TESTED**. See [diagnosis and limits](codex-cli.md).
+
 **Confirmed connection correction, implemented 2026-12-10:** the user approved `gpt-5.6-luna`, which the authenticated local Codex catalog lists; this replaces the previous CLI-only `gpt-6-luna` pin. One-click connection selects Codex and reuses a saved login. Authentication and model readiness are reported separately; missing access does not trigger another login or fallback. Reasoning and all story decisions remain unchanged. The older direct Responses route retains its original model. See [current setup and verification](codex-cli.md).
 
 **Confirmed usage dashboard, implemented 2026-12-10:** the [library usage section](ai-usage.md) exposes reported local tokens/cost, calls/images, per-service totals and available Codex account quota data. Local and account-wide scopes, unknown costs and the optional hypothetical text API comparison remain distinct. Reads do not infer, alter billing or change reading/story logic. Synthetic checks pass; live account reporting/browser behavior remain **NOT TESTED**.

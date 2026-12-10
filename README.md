@@ -18,7 +18,7 @@ Source: [AliEtemadfard/TaleAura](https://github.com/AliEtemadfard/TaleAura), bra
 
 ## Run locally
 
-**Unified Codex CLI, implemented 2026-12-10:** select **Reading settings → AI service → Codex CLI · text and images**, then sign in once with ChatGPT. The same CLI connection supplies Luna text and native image generation; no separate image keys/login are needed in this mode. Existing story logic and safeguards are unchanged. See [setup, privacy and verified limits](docs/codex-cli.md). `npm run check:codex` covers synthetic CLI/pipeline checks. Real CLI login/image generation and browser UI remain **NOT TESTED**. Restart your existing dev/relay processes to load the change.
+**Unified Codex CLI, implemented 2026-12-10:** select **Reading settings → AI service → Codex CLI · text and images**, then sign in once with ChatGPT. The same CLI connection supplies Luna text and native image generation; no separate image keys/login are needed in this mode. Existing story logic and safeguards are unchanged. See [setup, privacy and verified limits](docs/codex-cli.md). `npm run check:codex` covers synthetic CLI/pipeline checks. A reported cover failure was local dimension validation: both retained real images decode as 1254-square PNGs. The repaired server/browser gates accept bounded native square output (512–4096 pixels per side); external providers still require 1024-square. No new inference was used for diagnosis. Repaired browser delivery and sign-in interaction remain **NOT TESTED**. Restart your existing dev/relay processes to load the change, then explicitly regenerate the failed cover.
 
 Use Node.js **20.18 or newer** and npm, from this repository root:
 

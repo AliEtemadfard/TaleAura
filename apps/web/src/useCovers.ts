@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { buildCoverRequest, coverMatches, validateCoverBrief, type CoverRecord } from './cover';
+import { buildCoverRequest, coverMatches, validateCoverBrief, validIllustrationSize, type CoverRecord } from './cover';
 import { claimCover, getCoverPages, getPdf, listCovers, subscribeCompanion, updateCover, type Book } from './storage';
 import type { MessageKey } from './i18n';
 
@@ -74,11 +74,12 @@ export function useCovers(books: Book[]) {
           const bytes = Uint8Array.from(atob(result.image.base64), char => char.charCodeAt(0));
           const image = new Blob([bytes], { type: result.image.mime });
           const bitmap = await createImageBitmap(image);
-          const validSize = bitmap.width === 1024 && bitmap.height === 1024;
+          const { width, height } = bitmap;
+          const validSize = validIllustrationSize(width, height, result.model);
           bitmap.close(); check();
           if (!validSize) throw new Error('coverInvalid');
-          reportCoverDebug(claimed.jobId, 'client.image_decoded', { mime: image.type, width: 1024, height: 1024 });
-          if (await updateCover(book, claimed.jobId, { status: 'ready', image, brief, coverage: request.coverage })) reportCoverDebug(claimed.jobId, 'client.cover_saved', { mime: image.type, width: 1024, height: 1024 });
+          reportCoverDebug(claimed.jobId, 'client.image_decoded', { mime: image.type, width, height });
+          if (await updateCover(book, claimed.jobId, { status: 'ready', image, brief, coverage: request.coverage })) reportCoverDebug(claimed.jobId, 'client.cover_saved', { mime: image.type, width, height });
         } finally { clearTimeout(deadline); }
       } catch (error) {
         if (job.jobId) reportCoverDebug(job.jobId, 'client.cover_failed', { error: controller.signal.aborted ? 'coverInterrupted' : coverErrorKey(error instanceof Error ? error.message : undefined) });

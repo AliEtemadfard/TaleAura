@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons';
+import { validIllustrationSize } from './cover';
 import { translator, type Language, type MessageKey } from './i18n';
 import { identityOf, comparePosition, type RequestIdentity } from './companion';
 import { buildSceneRequest, cachedSceneVisit, eligibleScenes, sceneAllowed, sceneIdentityMatches, validateScenePlan, type SceneAsset, type SceneNotice, type SceneResult } from './scene';
@@ -98,7 +99,7 @@ export default function ScenePanel({ book, pageIndex, language, open, ready, clo
       if (plan.decision === 'generate') {
         if (!result.image || !['image/png', 'image/jpeg'].includes(result.image.mime) || typeof result.image.base64 !== 'string' || result.image.base64.length > 12000000) throw new Error('sceneInvalid');
         image = new Blob([Uint8Array.from(atob(result.image.base64), c => c.charCodeAt(0))], { type: result.image.mime });
-        const bitmap = await createImageBitmap(image), valid = bitmap.width === 1024 && bitmap.height === 1024; bitmap.close(); check();
+        const bitmap = await createImageBitmap(image), valid = validIllustrationSize(bitmap.width, bitmap.height, result.model); bitmap.close(); check();
         if (!valid) throw new Error('sceneInvalid');
         reportImage(job.jobId, 'decoded');
       }

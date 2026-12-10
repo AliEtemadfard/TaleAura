@@ -64,13 +64,16 @@ export async function createImageUsageLog({ directory, provider, accountId = '' 
       const id = randomUUID();
       const provider = selectedProvider(), scope = scopeOf();
       await mutate(() => ledger.calls.push({ id, traceId, usageId, scope, purpose, provider, model, dispatchedAt: new Date().toISOString(),
-        width: 1024, height: 1024, httpStatus: null, outcome: 'pending', generated: null, actualCostUsd: null,
+        requestedWidth: 1024, requestedHeight: 1024, width: provider === 'codex' ? null : 1024, height: provider === 'codex' ? null : 1024, httpStatus: null, outcome: 'pending', generated: null, actualCostUsd: null,
         estimatedNeurons: provider === 'cloudflare' ? IMAGE_RATE.neurons : null,
         estimatedListPriceUsd: provider === 'cloudflare' ? IMAGE_RATE.listPriceUsd : null, rateCheckedOn: IMAGE_RATE.checkedOn }));
       return id;
     },
     response(id, status) { return mutate(() => { const c = ledger.calls.find(c => c.id === id); if (c && Number.isInteger(status)) c.httpStatus = status; }); },
-    finish(id, outcome, generated = null) { return mutate(() => { const c = ledger.calls.find(c => c.id === id); if (c) Object.assign(c, { outcome, generated, finishedAt: new Date().toISOString() }); }); },
+    finish(id, outcome, generated = null, dimensions) { return mutate(() => { const c = ledger.calls.find(c => c.id === id); if (c) {
+      Object.assign(c, { outcome, generated, finishedAt: new Date().toISOString() });
+      if (dimensions && Number.isSafeInteger(dimensions.width) && Number.isSafeInteger(dimensions.height)) Object.assign(c, { width: dimensions.width, height: dimensions.height });
+    } }); },
     client(traceId, event) { return mutate(() => {
       const call = [...ledger.calls].reverse().find(c => c.traceId === traceId);
       if (!call) return;

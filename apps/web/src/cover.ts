@@ -13,6 +13,12 @@ export type CoverBrief = { detailedSynopsis: string; settingPeriod: string; sett
 // Order the visual essentials first and the short plot last in the model schema.
 export const COVER_BRIEF_LIMITS = { concept: 240, settingPeriod: 80, setting: 120, characters: 120, atmosphere: 80, visualMotifs: 120, palette: 60, detailedSynopsis: 280 } as const;
 export const COVER_IMAGE_PROMPT_LIMIT = 1600;
+// Native Codex may choose a different square resolution than requested.
+// Keep bounded pixels and the external providers' exact 1024-square contract.
+export function validIllustrationSize(width: number, height: number, model?: string): boolean {
+  return Number.isSafeInteger(width) && width === height &&
+    (model === 'codex/builtin-image-generation' ? width >= 512 && width <= 4096 : width === 1024);
+}
 function shortCoverText(value: unknown, limit: number) {
   if (typeof value !== 'string') return '';
   const text = value.replace(/\s+/gu, ' ').trim();
