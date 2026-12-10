@@ -4,7 +4,7 @@ import { askCompanion, buildRequest, companionBoundary, comparePosition, Compani
 import { clearConversation, getBook, getChatState, getCompanionSnapshot, saveChatTurn, setBoundary, subscribeCompanion, type Book } from './storage';
 import { answerValidationMessage, parsePage, translator, type Language, type MessageKey } from './i18n';
 
-const errorKeys = new Set<MessageKey>(['chatSetup', 'chatUnavailable', 'chatBusy', 'chatTimeout', 'chatInvalidAnswer', 'chatInvalidRequest', 'chatStale', 'chatSelectionOutside', 'chatNoText', 'chatQuestionLimit', 'chatBoundaryError', 'chatStorageError', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatModelUnavailable', 'chatGatewayDenied', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError', 'codexMissing', 'codexUnavailable', 'codexImageUnavailable', 'codexChatGPTRequired']);
+const errorKeys = new Set<MessageKey>(['chatSetup', 'chatUnavailable', 'chatBusy', 'chatTimeout', 'chatInvalidAnswer', 'chatInvalidRequest', 'chatStale', 'chatSelectionOutside', 'chatNoText', 'chatQuestionLimit', 'chatBoundaryError', 'chatStorageError', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatModelUnavailable', 'chatGatewayDenied', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError', 'codexModelUnavailable', 'codexReasoningUnavailable', 'codexCatalogUnavailable', 'codexMissing', 'codexUnavailable', 'codexImageUnavailable', 'codexChatGPTRequired']);
 export default function CompanionPanel({ book, pageIndex, language, selection, removeSelection, showSource, open, close }: {
   open: boolean; close: () => void; book: Book; pageIndex: number; language: Language; selection: Selection | null; removeSelection: () => void; showSource: (page: number) => void;
 }) {

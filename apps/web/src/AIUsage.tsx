@@ -3,7 +3,7 @@ import { translator, type Language } from './i18n';
 
 type Counters = { attempts: number; inputTokens: number; outputTokens: number; totalTokens: number; missingTokenCalls: number;
   reportedCostUsd: number | null; knownCostCalls: number; unknownCostCalls: number; imagesReceived: number };
-type Period = Counters & { providers: (Counters & { provider: string })[]; apiScenario: { usd: number | null; eligibleCalls: number; missingTokenCalls: number; checkedOn: string; inputUsdPerMillion: number; outputUsdPerMillion: number } };
+type Period = Counters & { providers: (Counters & { provider: string })[]; apiScenario: { usd: number | null; eligibleCalls: number; missingTokenCalls: number; rates: { model: string; source: string; checkedOn: string; inputUsdPerMillion: number; outputUsdPerMillion: number }[] } };
 type Window = { usedPercent: number; windowDurationMins: number | null; resetsAt: number | null };
 type Account = { status: string; checkedAt: string | null; lifetimeTokens: number | null; windows: { id: string; primary: Window | null; secondary: Window | null }[] };
 type Report = { status: string; updatedAt: string | null; utcDay: string; all: Period; today: Period; activeProvider: string; codex: Account | null };
@@ -78,8 +78,7 @@ export default function AIUsage({ language }: { language: Language }) {
       <a className="small" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">{t('gptManageUsage')}</a>
       <h3>{t('usageScenarioHeading')}</h3>
       <p><strong>{money(value?.apiScenario.usd ?? null)}</strong></p><p className="small muted">{t('usageScenarioHelp')}</p>
-      {value && <p className="small muted">{t('usageScenarioRates', { input: money(value.apiScenario.inputUsdPerMillion), output: money(value.apiScenario.outputUsdPerMillion), date: value.apiScenario.checkedOn })}</p>}
-      <a className="small" href="https://developers.openai.com/api/docs/models/gpt-6-luna" target="_blank" rel="noopener noreferrer">{t('usagePriceSource')}</a>
+      {value?.apiScenario.rates?.map(rate => <div key={rate.model}><p className="small muted"><bdi>{rate.model}</bdi> · {t('usageScenarioRates', { input: money(rate.inputUsdPerMillion), output: money(rate.outputUsdPerMillion), date: rate.checkedOn })}</p><a className="small" href={rate.source} target="_blank" rel="noopener noreferrer">{t('usagePriceSource')}</a></div>)}
       <p className="small muted">{t('usageUpdated', { time: date(report?.updatedAt ?? null) })}</p>
     </details>
   </section>;

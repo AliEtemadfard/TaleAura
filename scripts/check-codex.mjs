@@ -7,9 +7,10 @@ import { mkdtemp, rm, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { createCodex, CODEX_IMAGE_MODEL } from './codex-provider.mjs';
+import { createCodex, CODEX_TEXT_MODEL, CODEX_IMAGE_MODEL } from './codex-provider.mjs';
 import { createCompanionServer } from './companion-server.mjs';
 import { loadCompanion, loadCover, loadScene } from './load-companion.mjs';
+import { transformWithEsbuild } from 'vite';
 
 const directory = await mkdtemp(join(tmpdir(), 'taleaura-codex-check-'));
 assert.ok(resolve(directory).startsWith(resolve(tmpdir()) + sep));
@@ -17,6 +18,7 @@ const png = Buffer.alloc(32); Buffer.from([137,80,78,71,13,10,26,10]).copy(png);
 function cliDouble() {
   let connected = false, imageAvailable = true, output = { kind: 'clarify', sentences: [] }, mode = 'ok', childNumber = 0, lastChild, usageTimeout = false;
   const calls = [], starts = [], threads = new Map();
+  let catalog = 'ok', holdModels = false; const deferredModels = [];
   function spawn(executable, args, options) {
     starts.push({ executable, args, options });
     assert.equal(options.shell, false); assert.equal(options.windowsHide, true);
@@ -36,20 +38,26 @@ function cliDouble() {
         if (method === 'account/read') return reply({ account: connected ? { type: 'chatgpt', email: 'reader@example.test', planType: 'plus' } : null, requiresOpenaiAuth: true });
         if (method === 'account/rateLimits/read') { if (usageTimeout) return; return reply({ rateLimits: { primary: { usedPercent: 25, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 72, windowDurationMins: 10080, resetsAt: 1900600000 }, credits: { balance: 'PRIVATE_BALANCE' } } }); }
         if (method === 'account/usage/read') return reply({ summary: { lifetimeTokens: 123456, privateNote: 'PRIVATE_ACCOUNT_DATA' }, dailyUsageBuckets: [{ startDate: '2026-12-10', tokens: 42 }] });
-        if (method === 'model/list') return reply({ data: [{ id: 'luna', model: 'gpt-6-luna', hidden: false, supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'medium' }] }] });
+        if (method === 'model/list') {
+          const result = () => reply(catalog === 'broken' ? { data: null } : catalog === 'paginated' && !params.cursor ? { data: [], nextCursor: 'page-2' } : catalog === 'loop' ? { data: [], nextCursor: 'same-cursor' } : {
+            data: [{ id: 'luna', model: catalog === 'missing' ? 'gpt-6-luna' : CODEX_TEXT_MODEL, hidden: false,
+              supportedReasoningEfforts: [{ reasoningEffort: 'low' }, ...(catalog === 'effort' ? [] : [{ reasoningEffort: 'medium' }])] }] });
+          if (holdModels) deferredModels.push(result); else result();
+          return;
+        }
         if (method === 'modelProvider/capabilities/read') return reply({ imageGeneration: imageAvailable, namespaceTools: true, webSearch: false });
         if (method === 'account/login/start') { reply({ type: 'chatgpt', loginId: 'login-1', authUrl: 'https://auth.openai.com/synthetic-login' }); return; }
         if (method === 'account/login/cancel') return reply({ status: 'canceled' });
         if (method === 'account/logout') { connected = false; return reply({}); }
         if (method === 'thread/start') {
           assert.equal(params.ephemeral, true); assert.equal(params.sandbox, 'read-only'); assert.equal(params.approvalPolicy, 'never');
-          assert.ok(!params.cwd.startsWith(resolve('.'))); assert.equal(params.model, 'gpt-6-luna');
+          assert.ok(!params.cwd.startsWith(resolve('.'))); assert.equal(params.model, CODEX_TEXT_MODEL);
           const id = `thread-${childId}-${threads.size}`; threads.set(id, params);
-          return reply({ thread: { id }, model: 'gpt-6-luna', modelProvider: 'taleaura_codex' });
+          return reply({ thread: { id }, model: CODEX_TEXT_MODEL, modelProvider: 'taleaura_codex' });
         }
         if (method === 'thread/unsubscribe') return reply({});
         if (method === 'turn/start') {
-          assert.equal(params.model, 'gpt-6-luna'); assert.equal(params.summary, 'none');
+          assert.equal(params.model, CODEX_TEXT_MODEL); assert.equal(params.summary, 'none');
           const thread = threads.get(params.threadId), image = thread.config['features.image_generation'];
           const turnId = `turn-${calls.length}`;
           reply({ turn: { id: turnId, status: 'inProgress', items: [] } });
@@ -72,19 +80,63 @@ function cliDouble() {
     child.invalidateUsage = () => send({ method: 'account/rateLimits/updated', params: {} });
     return child;
   }
-  return { spawn, starts, calls, connect: () => { connected = true; }, finishLogin: () => lastChild.finishLogin(), image: flag => { imageAvailable = flag; }, output: value => { output = value; }, mode: value => { mode = value; }, usageTimeout: flag => { usageTimeout = flag; }, last: () => lastChild };
+  return { spawn, starts, calls, connect: () => { connected = true; }, finishLogin: () => lastChild.finishLogin(), image: flag => { imageAvailable = flag; }, output: value => { output = value; }, mode: value => { mode = value; }, usageTimeout: flag => { usageTimeout = flag; }, last: () => lastChild,
+    catalog: value => { catalog = value; }, holdModels: () => { holdModels = true; }, releaseModels: () => { holdModels = false; for (const reply of deferredModels.splice(0)) reply(); } };
 }
 const schema = { type: 'json_schema', json_schema: { name: 'synthetic', strict: true, schema: { type: 'object' } } };
 const messages = [{ role: 'system', content: 'Synthetic policy' }, { role: 'user', content: 'لیلا کنار پنجره بود؟' }];
 try {
+  assert.equal(CODEX_TEXT_MODEL, 'gpt-5.6-luna', 'explicitly approved CLI pin; direct Responses pin remains separate');
+  const source = await readFile(new URL('../apps/web/src/codex-connect.ts', import.meta.url), 'utf8');
+  const compiled = await transformWithEsbuild(source, 'codex-connect.ts', { loader: 'ts', target: 'es2022' });
+  const { connectCodex } = await import('data:text/javascript;base64,' + Buffer.from(compiled.code).toString('base64'));
+  const clientCalls = [];
+  let savedLogin = false, clientError = null, authUrl = 'https://auth.openai.com/synthetic-login';
+  const fetchDouble = async (path, options) => {
+    clientCalls.push({ path, options });
+    const data = clientError ? { error: clientError } : path.endsWith('/status') ? { connected: savedLogin } : path.endsWith('/login') ? { url: authUrl } : {};
+    return new Response(JSON.stringify(data), { status: clientError ? 503 : 200 });
+  };
+  assert.equal((await connectCodex(false, fetchDouble)).url, authUrl);
+  assert.deepEqual(clientCalls.map(c => c.path), ['/api/companion/chatgpt/select', '/api/companion/codex/status', '/api/companion/codex/login']);
+  assert.equal(clientCalls[0].options.body, '{"mode":"codex"}');
+  savedLogin = true; clientCalls.length = 0;
+  assert.deepEqual(await connectCodex(true, fetchDouble), { alreadyConnected: true });
+  assert.equal(clientCalls.length, 1, 'saved connection does not open another login');
+  savedLogin = false; clientError = 'codexMissing'; clientCalls.length = 0;
+  await assert.rejects(connectCodex(true, fetchDouble), /codexMissing/); assert.equal(clientCalls.length, 1, 'no auth retry on connection error');
+  clientError = null;
+  for (const invalid of ['https://foreign.test/auth', 'https://user:password@auth.openai.com/auth']) {
+    authUrl = invalid; await assert.rejects(connectCodex(true, fetchDouble), /codexLoginFailed/);
+  }
   const missing = await createCodex({}, { directory: join(directory, 'missing-cli'), spawn: () => { throw new Error('synthetic-missing-executable'); } });
   assert.equal((await missing.check()).error, 'codexMissing'); missing.close();
   const fake = cliDouble(), codex = await createCodex({}, { directory: join(directory, 'cli'), spawn: fake.spawn, usageTimeoutMs: 20 });
   assert.equal(fake.starts.length, 0, 'construction does not spawn a CLI or infer');
   assert.equal((await codex.check()).connected, false);
   await assert.rejects(codex.complete(messages, schema, 'answer', new AbortController().signal), e => e.key === 'gptSignInRequired');
-  assert.equal((await codex.login()).url, 'https://auth.openai.com/synthetic-login'); fake.finishLogin();
+  const [firstLogin, concurrentLogin] = await Promise.all([codex.login(), codex.login()]);
+  assert.equal(firstLogin.url, 'https://auth.openai.com/synthetic-login'); assert.deepEqual(firstLogin, concurrentLogin);
+  assert.deepEqual(await codex.login(), firstLogin, 'reopen a pending login rather than replace it');
+  fake.holdModels(); fake.finishLogin();
+  assert.equal(codex.status().pending, false); assert.equal(codex.status().checking, true, 'polling continues after OAuth until metadata completes');
+  // Let account/read advance into the delayed catalog before releasing it.
+  await new Promise(resolve => setImmediate(resolve)); fake.releaseModels();
   await codex.refreshModels(); assert.equal(codex.status().configured, true); assert.equal(codex.status().imageAvailable, true);
+  assert.equal(codex.status().checking, false);
+  assert.deepEqual(await codex.login(), { alreadyConnected: true });
+  fake.catalog('paginated'); await codex.refreshModels(); assert.equal(codex.status().configured, true);
+  assert.ok(fake.calls.some(c => c.method === 'model/list' && c.params.cursor === 'page-2'), 'read later catalog pages');
+  for (const [catalog, error] of [['broken', 'codexCatalogUnavailable'], ['missing', 'codexModelUnavailable'], ['effort', 'codexReasoningUnavailable'], ['loop', 'codexCatalogUnavailable']]) {
+    fake.catalog(catalog); await codex.refreshModels().catch(() => {});
+    assert.equal(codex.status().connected, true, 'catalog failure does not invalidate login');
+    assert.equal(codex.status().configured, false); assert.equal(codex.status().error, error);
+    assert.deepEqual(await codex.login(), { alreadyConnected: true });
+    const before = fake.calls.filter(c => c.method === 'turn/start').length;
+    await assert.rejects(codex.complete(messages, schema, 'answer', new AbortController().signal), e => e.key === error);
+    assert.equal(fake.calls.filter(c => c.method === 'turn/start').length, before, 'no model substitution or inference with unavailable catalog');
+  }
+  fake.catalog('ok'); await codex.refreshModels();
   const usage = [], observed = [];
   assert.deepEqual(await codex.complete(messages, schema, 'answer', new AbortController().signal, { usage: data => usage.push(data), content: text => observed.push(text) }), { kind: 'clarify', sentences: [] });
   assert.equal(fake.calls.filter(c=>c.method==='turn/start').at(-1).params.effort, 'medium');
@@ -117,6 +169,16 @@ try {
   setImmediate(()=>abort.abort()); await assert.rejects(hanging); assert.equal(fake.last().killed, true);
   codex.close();
 
+  const expiring = cliDouble(), expired = await createCodex({}, { directory: join(directory, 'expired-login'), spawn: expiring.spawn, loginTimeoutMs: 10 });
+  try {
+    await expired.login();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(expired.status().pending, false); assert.equal(expired.status().error, 'gptSignInExpired');
+    assert.equal(expiring.calls.filter(c=>c.method==='account/login/cancel').length,1);
+    await expired.login(); await expired.cancel();
+    assert.equal(expired.status().pending,false); assert.equal(expired.status().error,null);
+  } finally { expired.close(); }
+
   const companion = await loadCompanion(), cover = await loadCover(), scene = await loadScene();
   const text = 'لیلا کنار پنجرهٔ ایستگاه قدیمی نشسته بود. پاکت آبی بسته بود.';
   const snapshot = { book: { id: 'synthetic-codex-book', instanceId: 'instance-1', pageCount: 2, reading: { V: { pdf_page_index: 0, zoom_or_fit: 'width' }, K: { pdf_page_index: 1, offset: 0 }, F: { pdf_page_index: 2, offset: 0 }, boundary_revision: 1 } }, generationId: 'generation-1',
@@ -133,13 +195,22 @@ try {
   server.listen(0,'127.0.0.1'); await once(server,'listening'); const base=`http://127.0.0.1:${server.address().port}`;
   const post=(path,data,origin='http://127.0.0.1:5173')=>fetch(base+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(data)});
   try {
-    const status=await(await fetch(base+'/api/companion/status')).json(); assert.equal(status.provider,'codex'); assert.equal(status.coversConfigured,true,'no separate image credentials required');
+    const status=await(await fetch(base+'/api/companion/status')).json(); assert.equal(status.provider,'codex'); assert.equal(status.model,CODEX_TEXT_MODEL); assert.equal(status.coversConfigured,true,'no separate image credentials required');
+    assert.deepEqual(await(await post('/api/companion/codex/login',{})).json(),{alreadyConnected:true});
+    assert.equal(pipeline.calls.filter(c=>c.method==='account/login/start').length,0,'persisted login reused after adapter startup');
     const localOnly=await(await fetch(base+'/api/companion/usage')).json(); assert.equal(localOnly.codex,null);
     assert.equal(pipeline.calls.filter(c=>c.method==='account/rateLimits/read').length,0,'collapsed panel reads local counters only');
     const account=await(await fetch(base+'/api/companion/usage?account=1')).json(); assert.equal(account.codex.windows[0].primary.usedPercent,25);
     assert.ok(!JSON.stringify(account).includes('PRIVATE_'));
     assert.equal((await post('/api/companion/codex/logout',{},'https://foreign.test')).status,403);
     const request=companion.buildRequest(snapshot,'لیلا کجا بود؟','question',undefined,0);
+    for (const [catalog,error] of [['missing','codexModelUnavailable'],['effort','codexReasoningUnavailable'],['broken','codexCatalogUnavailable']]) {
+      pipeline.catalog(catalog); await post('/api/companion/codex/models',{});
+      const failed=await post('/api/companion/ask',request);
+      assert.equal(failed.status,503); assert.equal((await failed.json()).error,error,'preserve specific setup errors through HTTP');
+      assert.equal(pipeline.calls.filter(c=>c.method==='turn/start').length,0);
+    }
+    pipeline.catalog('ok'); await post('/api/companion/codex/models',{});
     pipeline.output({ kind:'answer',sentences:[{text:'لیلا کنار پنجرهٔ ایستگاه نشسته بود.',sourceIds:[request.passages[0].id],quote:text,interpretation:false}] });
     const answer=await post('/api/companion/ask',request); assert.equal(answer.status,200,JSON.stringify(await answer.clone().json()));
     assert.ok(!JSON.stringify(pipeline.calls.filter(c=>c.method==='turn/start').at(-1)).includes('راز_آینده'));

@@ -24,6 +24,11 @@ assert.equal(report.all.imagesReceived,1); assert.equal(report.all.apiScenario.u
 assert.ok(!JSON.stringify(report).includes('PRIVATE_')); assert.ok(!JSON.stringify(report).includes('private-model'));
 assert.equal(summarizeUsage([],now).all.apiScenario.usd,null);
 assert.equal(summarizeUsage([row('codex',300000,1000)],now).all.apiScenario.usd,0.06075,'published long-context multipliers apply only to illustrative API scenario');
+const newer = row('codex',1000,200,null,{model:'gpt-5.6-luna'});
+assert.equal(summarizeUsage([newer],now).all.apiScenario.usd,0.00044);
+assert.equal(summarizeUsage([row('chatgpt',1000,200),newer],now).all.apiScenario.usd,0.00064,'historical and current model rates remain distinct');
+assert.equal(summarizeUsage([newer],now).all.reportedCostUsd,null,'illustrative price is never a reported charge');
+assert.deepEqual(summarizeUsage([newer],now).all.apiScenario.rates.map(rate=>rate.model),['gpt-5.6-luna']);
 const limits = sanitizeCodexLimits({ rateLimits: { primary: { usedPercent: 0, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 105, windowDurationMins: null, resetsAt: null }, credits: { balance:'PRIVATE' } } });
 assert.equal(limits[0].primary.usedPercent,0); assert.equal(limits[0].secondary.usedPercent,105,'preserve reported over-limit usage rather than silently clamping data');
 assert.deepEqual(sanitizeCodexLimits({rateLimits:{primary:{usedPercent:-1}}}),[]);

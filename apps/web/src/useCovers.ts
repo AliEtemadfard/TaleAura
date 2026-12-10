@@ -3,7 +3,7 @@ import { buildCoverRequest, coverMatches, validateCoverBrief, type CoverRecord }
 import { claimCover, getCoverPages, getPdf, listCovers, subscribeCompanion, updateCover, type Book } from './storage';
 import type { MessageKey } from './i18n';
 
-const errors: MessageKey[] = ['coverSetup', 'coverNoText', 'coverInvalid', 'coverUnavailable', 'coverInterrupted', 'chatRateLimit', 'chatCredentials', 'chatGatewayDenied', 'chatProviderDenied', 'chatModelUnavailable', 'chatBusy', 'chatTimeout', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError', 'codexMissing', 'codexUnavailable', 'codexImageUnavailable', 'codexChatGPTRequired'];
+const errors: MessageKey[] = ['coverSetup', 'coverNoText', 'coverInvalid', 'coverUnavailable', 'coverInterrupted', 'chatRateLimit', 'chatCredentials', 'chatGatewayDenied', 'chatProviderDenied', 'chatModelUnavailable', 'chatBusy', 'chatTimeout', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError', 'codexModelUnavailable', 'codexReasoningUnavailable', 'codexCatalogUnavailable', 'codexMissing', 'codexUnavailable', 'codexImageUnavailable', 'codexChatGPTRequired'];
 export function coverErrorKey(error?: string): MessageKey { return errors.includes(error as MessageKey) ? error as MessageKey : 'coverUnavailable'; }
 export function reportCoverDebug(traceId: string, event: 'client.image_decoded' | 'client.cover_saved' | 'client.cover_rendered' | 'client.cover_failed', data: Record<string, string | number>) {
   void fetch('/api/companion/cover-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ traceId, event, data }) }).catch(() => {});

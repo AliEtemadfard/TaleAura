@@ -1,7 +1,7 @@
 import { loadCover, loadScene } from './load-companion.mjs';
 import { createImageUsageLog } from './image-usage.mjs';
 import { CHATGPT_MODEL, CHATGPT_EFFORT, ChatGPTError } from './chatgpt-provider.mjs';
-import { CODEX_IMAGE_MODEL } from './codex-provider.mjs';
+import { CODEX_IMAGE_MODEL, CODEX_TEXT_MODEL } from './codex-provider.mjs';
 
 export const COVER_IMAGE_MODEL = 'black-forest-labs/flux.1-schnell';
 export const COVER_IMAGE_URL = 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell';
@@ -107,7 +107,7 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
     const useCodex = useCLI();
     const useChatGPT = config.chatgpt?.status().mode === 'chatgpt';
     const textProvider = useCodex ? 'codex' : useChatGPT ? 'chatgpt' : 'nvidia';
-    const textModel = useCodex || useChatGPT ? CHATGPT_MODEL : CHAT_MODEL;
+    const textModel = useCodex ? CODEX_TEXT_MODEL : useChatGPT ? CHATGPT_MODEL : CHAT_MODEL;
     const selectedImageProvider = useCodex ? 'codex' : imageProvider;
     const imageModel = useCodex ? CODEX_IMAGE_MODEL : nativeImageModel;
     const scene = input?.purpose === 'reading_scene';

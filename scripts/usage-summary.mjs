@@ -4,6 +4,8 @@ const amount = n => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 
 const providers = new Set(['nvidia', 'openrouter', 'ollama', 'chatgpt', 'codex']);
 export const LUNA_API_SCENARIO = Object.freeze({ model: 'gpt-6-luna', inputUsdPerMillion: 0.1, outputUsdPerMillion: 0.5,
   checkedOn: '2026-12-10', source: 'https://developers.openai.com/api/docs/models/gpt-6-luna' });
+const lunaRates = [LUNA_API_SCENARIO, Object.freeze({ model: 'gpt-5.6-luna', inputUsdPerMillion: 0.2, outputUsdPerMillion: 1.2,
+  checkedOn: '2026-12-10', source: 'https://developers.openai.com/api/docs/models/gpt-5.6-luna' })];
 function totals(calls) {
   const result = { attempts: calls.length, inputTokens: 0, outputTokens: 0, totalTokens: 0, missingTokenCalls: 0,
     reportedCostUsd: null, knownCostCalls: 0, unknownCostCalls: 0, imagesReceived: 0 };
@@ -22,17 +24,20 @@ function totals(calls) {
 }
 function scenario(calls) {
   let usd = 0, eligibleCalls = 0, missingTokenCalls = 0;
+  const rates = [];
   for (const call of calls) {
-    if (call.model !== LUNA_API_SCENARIO.model || ['cover_image', 'scene_image'].includes(call.purpose)) continue;
+    const rate = lunaRates.find(rate => rate.model === call.model);
+    if (!rate || ['cover_image', 'scene_image'].includes(call.purpose)) continue;
+    if (!rates.includes(rate)) rates.push(rate);
     const input = count(call.usage?.inputTokens), output = count(call.usage?.outputTokens);
     if (input === null || output === null) { missingTokenCalls++; continue; }
     eligibleCalls++;
     // Hypothetical Standard API text price, treating every input as uncached.
     // This is neither a Codex charge nor an estimate of included-plan usage.
     const long = input > 272_000;
-    usd += (input * LUNA_API_SCENARIO.inputUsdPerMillion * (long ? 2 : 1) + output * LUNA_API_SCENARIO.outputUsdPerMillion * (long ? 1.5 : 1)) / 1_000_000;
+    usd += (input * rate.inputUsdPerMillion * (long ? 2 : 1) + output * rate.outputUsdPerMillion * (long ? 1.5 : 1)) / 1_000_000;
   }
-  return { ...LUNA_API_SCENARIO, usd: eligibleCalls ? Number(usd.toFixed(12)) : null, eligibleCalls, missingTokenCalls };
+  return { rates, usd: eligibleCalls ? Number(usd.toFixed(12)) : null, eligibleCalls, missingTokenCalls };
 }
 export function summarizeUsage(calls, now = new Date()) {
   const day = now.toISOString().slice(0, 10);

@@ -8,7 +8,7 @@ import { createUsageLog } from './companion-usage.mjs';
 import { createCoverProvider, CoverError } from './cover-provider.mjs';
 import { createCoverDebugLog } from './cover-debug.mjs';
 import { createChatGPT, CHATGPT_MODEL, ChatGPTError } from './chatgpt-provider.mjs';
-import { createCodex } from './codex-provider.mjs';
+import { createCodex, CODEX_TEXT_MODEL } from './codex-provider.mjs';
 
 const MAX_BODY = 100_000;
 export const NVIDIA_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
@@ -84,7 +84,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
   const covers = await createCoverProvider({ ...config, provider: providerName, chatgpt, codex }, dependencies, usage, dispatcher, coverDebug);
   const origins = new Set(['http://127.0.0.1:5173', 'http://localhost:5173', 'http://127.0.0.1:4173', 'http://localhost:4173']);
   const coverClientEvents = new Set(['client.image_decoded', 'client.cover_saved', 'client.cover_rendered', 'client.cover_failed']);
-  const coverErrors = new Set(['coverSetup', 'coverNoText', 'coverInvalid', 'coverUnavailable', 'coverInterrupted', 'chatRateLimit', 'chatCredentials', 'chatGatewayDenied', 'chatProviderDenied', 'chatModelUnavailable', 'chatBusy', 'chatTimeout', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError', 'codexMissing', 'codexUnavailable', 'codexImageUnavailable', 'codexChatGPTRequired']);
+  const coverErrors = new Set(['coverSetup', 'coverNoText', 'coverInvalid', 'coverUnavailable', 'coverInterrupted', 'chatRateLimit', 'chatCredentials', 'chatGatewayDenied', 'chatProviderDenied', 'chatModelUnavailable', 'chatBusy', 'chatTimeout', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError', 'codexModelUnavailable', 'codexReasoningUnavailable', 'codexCatalogUnavailable', 'codexMissing', 'codexUnavailable', 'codexImageUnavailable', 'codexChatGPTRequired']);
   let busy = false, authBusy = false;
   const provider = dependencies.provider || (async (messages, signal, traceId, attemptId, attempt, selected) => {
     if (selected === 'chatgpt' || selected === 'codex') {
@@ -152,7 +152,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     }
     if (req.url === '/api/companion/status' && req.method === 'GET') {
       if (selectedProvider() === 'codex') await codex.check();
-      return send(200, { service: 'taleaura-companion', configured: selectedProvider() === 'codex' ? codex.status().configured : selectedProvider() === 'chatgpt' ? chatgpt.status().configured : configured, provider: selectedProvider(), ...(['chatgpt', 'codex'].includes(selectedProvider()) ? { model: CHATGPT_MODEL } : {}), coversConfigured: covers.configured, ...(debug.requested ? { debugLog: debug.status() } : {}) });
+      return send(200, { service: 'taleaura-companion', configured: selectedProvider() === 'codex' ? codex.status().configured : selectedProvider() === 'chatgpt' ? chatgpt.status().configured : configured, provider: selectedProvider(), ...(['chatgpt', 'codex'].includes(selectedProvider()) ? { model: selectedProvider() === 'codex' ? CODEX_TEXT_MODEL : CHATGPT_MODEL } : {}), coversConfigured: covers.configured, ...(debug.requested ? { debugLog: debug.status() } : {}) });
     }
     if (req.url === '/api/companion/codex/status' && req.method === 'GET') return send(200, { ...await codex.check(), busy: busy || authBusy });
     if (req.url?.startsWith('/api/companion/codex/') && req.method === 'POST') {
@@ -250,11 +250,11 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     const isMedia = isCover || isScene;
     const requestProvider = selectedProvider();
     if (requestProvider === 'codex') await codex.check();
-    const requestModel = ['chatgpt', 'codex'].includes(requestProvider) ? CHATGPT_MODEL : model;
+    const requestModel = requestProvider === 'codex' ? CODEX_TEXT_MODEL : requestProvider === 'chatgpt' ? CHATGPT_MODEL : model;
     const gptStatus = requestProvider === 'codex' ? codex.status() : requestProvider === 'chatgpt' ? chatgpt.status() : null;
     if (isMedia ? !covers.configured : !(gptStatus ? gptStatus.configured : configured)) {
       const error = gptStatus && !gptStatus.configured
-        ? ['gptStorageError', 'codexMissing', 'codexUnavailable', 'codexChatGPTRequired'].includes(gptStatus.error) ? gptStatus.error : gptStatus.connected ? 'chatModelUnavailable' : 'gptSignInRequired'
+        ? ['gptStorageError', 'codexModelUnavailable', 'codexReasoningUnavailable', 'codexCatalogUnavailable', 'codexMissing', 'codexUnavailable', 'codexChatGPTRequired'].includes(gptStatus.error) ? gptStatus.error : gptStatus.connected ? 'chatModelUnavailable' : 'gptSignInRequired'
         : requestProvider === 'codex' && isMedia ? 'codexImageUnavailable' : isMedia ? 'coverSetup' : 'chatSetup';
       return send(503, { error });
     }
@@ -325,7 +325,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
       }
       if (attemptId) await usage.finish(attemptId, { validation: error instanceof service.CompanionError && error.key === 'chatInvalidAnswer' ? `rejected_${error.reason || 'schema'}` : 'not_validated' });
       if (error instanceof service.CompanionError && error.key === 'chatInvalidAnswer') console.warn(`[companion] ${providerName}: answer rejected (${error.reason || 'schema'})`);
-      const key = error instanceof service.CompanionError && ['chatInvalidAnswer', 'chatInvalidRequest', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatGatewayDenied', 'chatModelUnavailable', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError', 'codexMissing', 'codexUnavailable', 'codexChatGPTRequired', 'codexImageUnavailable'].includes(error.key) ? error.key : controller.signal.aborted ? 'chatTimeout' : 'chatUnavailable';
+      const key = error instanceof service.CompanionError && ['chatInvalidAnswer', 'chatInvalidRequest', 'chatRateLimit', 'chatCredentials', 'chatProviderDenied', 'chatGatewayDenied', 'chatModelUnavailable', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError', 'codexModelUnavailable', 'codexReasoningUnavailable', 'codexCatalogUnavailable', 'codexMissing', 'codexUnavailable', 'codexChatGPTRequired', 'codexImageUnavailable'].includes(error.key) ? error.key : controller.signal.aborted ? 'chatTimeout' : 'chatUnavailable';
       await debug.write(traceId, 'relay.rejected', { error: key, reason: error instanceof service.CompanionError ? error.reason : undefined, exceptionType: error?.name, networkCode: error?.cause?.code, aborted: controller.signal.aborted, deliveryPossible: !res.destroyed });
       send(key === 'chatInvalidRequest' ? 400 : 502, { error: key, ...(key === 'chatInvalidAnswer' ? { reason: error.reason || 'schema' } : {}) });
     } finally { clearTimeout(timeout); res.off('close', disconnected); busy = false; }

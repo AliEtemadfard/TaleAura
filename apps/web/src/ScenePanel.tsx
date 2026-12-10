@@ -7,7 +7,7 @@ import { claimScene, clearScenes, getCompanionSnapshot, getSceneState, releaseSc
 
 type State = NonNullable<Awaited<ReturnType<typeof getSceneState>>>;
 type Usage = { provider: string; status: string; generatedToday: number; uncertainAttemptsToday: number; quota: { localRemainingImagesEstimate: number } | null };
-const errors: MessageKey[] = ['sceneBoundary', 'sceneNoText', 'sceneInvalid', 'sceneStale', 'sceneUnavailable', 'chatStorageError', 'coverSetup', 'chatRateLimit', 'chatCredentials', 'chatGatewayDenied', 'chatProviderDenied', 'chatModelUnavailable', 'chatBusy', 'chatTimeout', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError', 'codexMissing', 'codexUnavailable', 'codexImageUnavailable', 'codexChatGPTRequired'];
+const errors: MessageKey[] = ['sceneBoundary', 'sceneNoText', 'sceneInvalid', 'sceneStale', 'sceneUnavailable', 'chatStorageError', 'coverSetup', 'chatRateLimit', 'chatCredentials', 'chatGatewayDenied', 'chatProviderDenied', 'chatModelUnavailable', 'chatBusy', 'chatTimeout', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError', 'codexModelUnavailable', 'codexReasoningUnavailable', 'codexCatalogUnavailable', 'codexMissing', 'codexUnavailable', 'codexImageUnavailable', 'codexChatGPTRequired'];
 const errorKey = (v: string): MessageKey => errors.includes(v as MessageKey) ? v as MessageKey : 'sceneUnavailable';
 function reportImage(traceId: string, event: 'decoded' | 'saved' | 'rendered' | 'discarded' | 'failed') {
   void fetch('/api/companion/image-outcome', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ traceId, event }) }).catch(() => {});

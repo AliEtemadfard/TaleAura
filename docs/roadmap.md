@@ -1,5 +1,7 @@
 # Sequential implementation roadmap
 
+**Confirmed connection correction, implemented 2026-12-10:** the user approved available CLI Luna `gpt-5.6-luna`; the earlier exact CLI pin is superseded. One-click connection, saved-login reuse and distinct auth/catalog readiness states address sign-in friction without changing phase scope or story logic. Synthetic checks cover the new flow; live generation and browser acceptance remain **NOT TESTED**. See [current verification](codex-cli.md).
+
 **Confirmed usage visibility, implemented 2026-12-10:** the [library AI usage panel](ai-usage.md) shows reported local tokens/cost and available Codex account usage without inference, billing changes or phase expansion. Synthetic accounting/metadata-timeout regressions pass; live account reporting and browser presentation remain **NOT TESTED**.
 
 **Confirmed unified CLI amendment, implemented 2026-12-10:** [Codex CLI](codex-cli.md) supplies existing Luna text and native images with one settings choice/login. This is a provider change within current phases, without expanding story logic, audio, billing or deployment. Existing direct text-only/external-image modes remain explicit alternatives. Synthetic pipeline tests and installed-CLI metadata checks pass; real CLI login/image generation and browser behavior remain **NOT TESTED**.
