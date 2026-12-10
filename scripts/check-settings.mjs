@@ -1,0 +1,92 @@
+// Synthetic local settings, provider doubles and original Persian text only.
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, writeFile, rm, mkdir, rename } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
+import { once } from 'node:events';
+import { request as httpRequest } from 'node:http';
+import { createCompanionServer } from './companion-server.mjs';
+import { createAISettings } from './ai-settings.mjs';
+import { loadCompanion, loadCover, loadScene, loadI18n } from './load-companion.mjs';
+
+const directory = await mkdtemp(join(tmpdir(), 'taleaura-settings-'));
+assert.ok(resolve(directory).startsWith(resolve(tmpdir()) + sep));
+const path = join(directory,'.env'), nvidiaKey='nvapi-synthetic-private', routerKey='sk-or-synthetic-private';
+const json = (data,status=200) => new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
+const calls=[]; let hold=false, release, mode='ok', answer={kind:'clarify',sentences:[]};
+const png=Buffer.alloc(32); Buffer.from([137,80,78,71,13,10,26,10]).copy(png);
+const fetcher=async (url,options) => {
+  calls.push({url:String(url),...options});
+  if (mode==='quota') return json({},429);
+  if (options.method==='GET') return json({data:[{id:'synthetic/model'},{id:'synthetic/free:free',pricing:{prompt:'0',completion:'0'}},{id:'synthetic/paid',pricing:{prompt:'1',completion:'1'}},{id:'synthetic/costly:free',pricing:{prompt:'1',completion:'0'}},{id:'https://bad.example\nINJECT=1',secret:nvidiaKey}]});
+  if (hold) await new Promise(yes=>{release=yes;});
+  if (String(url).includes('cloudflare.com')) return json({success:true,result:{image:png.toString('base64')}});
+  return json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(answer)}}],privateEcho:options.headers.Authorization?.replace('Bearer ',''),usage:{prompt_tokens:11,completion_tokens:5,total_tokens:16}});
+};
+const storage=()=>{let value=null;return {read:async()=>value,write:async data=>{value=data;}};};
+let server;
+try {
+  await writeFile(path,'# Preserve private configuration\nUNRELATED_SETTING=unchanged\nTALEAURA_NVIDIA_API_KEY=old-key\nTALEAURA_NVIDIA_API_KEY=duplicate\n');
+  server=await createCompanionServer({provider:'nvidia',key:nvidiaKey,debug:true,imageProvider:'cloudflare',cloudflareAccountId:'a'.repeat(32),cloudflareKey:'synthetic-image-private'},
+    {usageDirectory:directory,debugDirectory:directory,coverDebugDirectory:directory,settingsPath:path,chatgpt:{storage:storage()},fetch:fetcher});
+  server.listen(0,'127.0.0.1'); await once(server,'listening'); const base=`http://127.0.0.1:${server.address().port}`;
+  const post=(route,data,origin='http://127.0.0.1:5173',contentType='application/json')=>fetch(base+route,{method:'POST',headers:{Origin:origin,'Content-Type':contentType},body:JSON.stringify(data)});
+  const get=route=>fetch(base+route).then(r=>r.json());
+  const metadata=await get('/api/companion/settings'); assert.equal(metadata.profiles.nvidia.keyConfigured,true); assert.ok(!JSON.stringify(metadata).includes(nvidiaKey));
+  assert.equal((await post('/api/companion/settings',{provider:'nvidia',model:'synthetic/model',key:nvidiaKey},'https://foreign.test')).status,403);
+  assert.equal((await post('/api/companion/settings',{provider:'nvidia',model:'synthetic/model',key:nvidiaKey},undefined,'text/plain')).status,403);
+  const foreignHost=await new Promise((yes,no)=>{const req=httpRequest(base+'/api/companion/settings',{headers:{Host:'foreign.test'}},res=>{res.resume();yes(res.statusCode);});req.on('error',no);req.end();});
+  assert.equal(foreignHost,403);
+  for (const input of [{provider:'openrouter',model:'synthetic/paid',key:routerKey},{provider:'nvidia',model:'synthetic/model',key:routerKey},{provider:'https://evil.test',model:'x',key:nvidiaKey},{provider:'nvidia',model:'x\nEXTRA=1',key:nvidiaKey},{provider:'nvidia',model:'synthetic/model',key:'bad\nKEY=1'},{provider:'nvidia',model:'synthetic/model',key:nvidiaKey,endpoint:'https://evil.test'}]) assert.equal((await post('/api/companion/settings',input)).status,400);
+  assert.equal(calls.length,0,'saving/invalid requests send no inference or external request');
+  assert.equal((await post('/api/companion/settings',{provider:'nvidia',model:'synthetic/model',key:nvidiaKey})).status,200);
+  const saved=await readFile(path,'utf8'); assert.ok(saved.includes('UNRELATED_SETTING=unchanged')); assert.equal(saved.match(/TALEAURA_NVIDIA_API_KEY=/g).length,1); assert.ok(saved.includes(`TALEAURA_NVIDIA_API_KEY=${nvidiaKey}`));
+  assert.equal((await get('/api/companion/status')).model,'synthetic/model');
+  await rename(path,path+'.saved'); await mkdir(path);
+  assert.equal((await post('/api/companion/settings',{provider:'openrouter',model:'synthetic/free:free',key:routerKey})).status,400);
+  assert.equal((await get('/api/companion/status')).provider,'nvidia','failed persistence does not activate the new provider');
+  await rm(path,{recursive:true}); await rename(path+'.saved',path);
+  const catalog=await (await post('/api/companion/settings/models',{provider:'openrouter',key:routerKey})).json();
+  assert.deepEqual(catalog.models,['openrouter/free','synthetic/free:free']); assert.equal(calls.at(-1).method,'GET');
+  assert.equal(calls.at(-1).headers.Authorization,`Bearer ${routerKey}`);
+  assert.ok(!(await readFile(path,'utf8')).includes(routerKey),'loading catalog does not save a draft key');
+  assert.equal((await post('/api/companion/settings',{provider:'openrouter',model:'synthetic/free:free',key:routerKey})).status,200);
+  assert.equal((await post('/api/companion/settings',{provider:'openrouter',model:'synthetic/free:free'})).status,200,'blank retains existing key');
+  const companion=await loadCompanion(), cover=await loadCover(), scene=await loadScene();
+  const text='لیلا کنار پنجرهٔ ایستگاه نشسته بود.';
+  const snapshot={book:{id:'settings-book',instanceId:'instance-1',pageCount:1,reading:{V:{pdf_page_index:0,zoom_or_fit:'width'},K:{pdf_page_index:1,offset:0},F:{pdf_page_index:1,offset:0},boundary_revision:1}},generationId:'generation-1',pages:[{documentId:'settings-book',generationId:'generation-1',pdfPageIndex:0,rawText:text,blocks:[{id:'b1',rawStart:0,rawEnd:Array.from(text).length,normalizedText:text}],warnings:[]}],conversation:{documentId:'settings-book',instanceId:'instance-1',epoch:'epoch-1',turns:[]}};
+  const request=companion.buildRequest(snapshot,'لیلا کجاست؟','question',undefined,0);
+  assert.equal((await post('/api/companion/ask',request)).status,200);
+  assert.equal(calls.at(-1).url,'https://openrouter.ai/api/v1/chat/completions'); assert.equal(calls.at(-1).headers.Authorization,`Bearer ${routerKey}`);
+  assert.equal(JSON.parse(calls.at(-1).body).model,'synthetic/free:free'); assert.deepEqual(JSON.parse(calls.at(-1).body).provider.max_price,{prompt:0,completion:0});
+  hold=true; const pending=post('/api/companion/ask',request); while(!release) await new Promise(yes=>setImmediate(yes));
+  assert.equal((await post('/api/companion/settings',{provider:'nvidia',model:'synthetic/model'})).status,409,'configuration cannot change during inference');
+  release(); hold=false; assert.equal((await pending).status,200);
+  answer={concept:'A blue envelope',settingPeriod:'Unspecified',setting:'Station',characters:'Leila',atmosphere:'Quiet',visualMotifs:'Envelope',palette:'Blue',detailedSynopsis:'لیلا در ایستگاه است.'};
+  const coverRequest=cover.buildCoverRequest({documentId:'settings-book',instanceId:'instance-1',generationId:'generation-1',jobId:crypto.randomUUID()},snapshot.pages,1);
+  assert.equal((await post('/api/companion/cover',coverRequest)).status,200,'selected API model supplies cover brief');
+  const plan=scene.buildSceneRequest(snapshot,scene.emptyScenes(snapshot),0,crypto.randomUUID());
+  answer={decision:'generate',reuseId:'',label:'پنجره',description:'A blue envelope by the window.',sceneQuote:text,entityIds:[],sourceIds:['S1'],entities:[]};
+  assert.equal((await post('/api/companion/scene',plan)).status,200,'selected API model supplies scene plan');
+  assert.equal((await post('/api/companion/settings',{provider:'nvidia',model:'synthetic/model'})).status,200);
+  answer={kind:'clarify',sentences:[]}; assert.equal((await post('/api/companion/ask',request)).status,200);
+  assert.equal(calls.at(-1).url,'https://integrate.api.nvidia.com/v1/chat/completions'); assert.equal(JSON.parse(calls.at(-1).body).model,'synthetic/model');
+  assert.equal(calls.at(-1).headers.Authorization,`Bearer ${nvidiaKey}`);
+  assert.equal((await post('/api/companion/settings',{provider:'openrouter',model:'synthetic/free:free'})).status,200);
+  const before=calls.length; mode='quota'; assert.equal((await post('/api/companion/ask',request)).status,502); assert.equal(calls.length,before+1,'no retry/fallback'); mode='ok';
+  assert.equal((await post('/api/companion/settings',{provider:'openrouter',model:'synthetic/free:free',clearKey:true})).status,200);
+  assert.equal((await get('/api/companion/status')).configured,false); assert.equal((await post('/api/companion/ask',request)).status,503);
+  assert.equal((await get('/api/companion/settings')).profiles.openrouter.keyConfigured,false);
+  assert.ok((await readFile(path,'utf8')).includes('TALEAURA_OPENROUTER_API_KEY=\n'));
+  // Persistence can be reloaded without ever returning a key to a client.
+  const reloaded=createAISettings({provider:'nvidia',apiProfiles:{nvidia:{model:'synthetic/model',key:nvidiaKey}}},path);
+  assert.equal(reloaded.snapshot().profiles.nvidia.keyConfigured,true);
+  const unavailable=createAISettings({provider:'nvidia'},join(directory,'missing-parent','.env'));
+  await assert.rejects(unavailable.save(unavailable.prepare({provider:'nvidia',model:'synthetic/model',key:nvidiaKey})),e=>e.key==='aiSettingsStorage');
+  assert.equal(unavailable.snapshot().profiles.nvidia.keyConfigured,false,'failed save leaves settings unchanged');
+  const imageLedger=JSON.parse(await readFile(join(directory,'image-usage.json'),'utf8'));
+  assert.equal(imageLedger.calls.length,2,'switching text settings preserves the shared image ledger');
+  const {en,translator}=await loadI18n(); for(const name of Object.keys(en).filter(k=>k.startsWith('ai'))) assert.ok(translator('fa')(name) && translator('fa')(name)!==en[name]);
+  for(const name of ['companion-debug.jsonl','cover-debug.jsonl','companion-usage.json','image-usage.json']) { const value=await readFile(join(directory,name),'utf8'); assert.ok(!value.includes(nvidiaKey) && !value.includes(routerKey),'credentials excluded from journals'); }
+  console.log('PASS: synthetic settings save/hot apply, retained/removed keys, fixed model catalogs, free-only OpenRouter, selected answer/cover/scene model, Origin/Host/JSON/input guards, in-flight exclusion, env preservation/failure and key-free metadata/journals. Browser and live provider model compatibility NOT TESTED.');
+} finally { if(server){server.closeAllConnections();await new Promise(yes=>server.close(yes));} await rm(directory,{recursive:true,force:true}); }

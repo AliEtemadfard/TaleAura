@@ -18,6 +18,8 @@ Source: [AliEtemadfard/TaleAura](https://github.com/AliEtemadfard/TaleAura), bra
 
 ## Run locally
 
+**Model and key settings, implemented 2026-12-10:** **Reading settings > Models and connections** now contains a Codex model picker and an API form for NVIDIA/OpenRouter. Enter or select a model, paste a masked key and save; changes apply without another relay restart after this feature is loaded. Blank keeps a saved key; explicit removal clears it. Keys stay in ignored server-side `.env`; model-list reads and saves do not generate content. OpenRouter remains free-only. See [settings and privacy](docs/ai-settings.md). Synthetic settings/routing checks and production build pass; browser interaction and newly selected live-model compatibility remain **NOT TESTED**.
+
 **Unified Codex CLI, implemented 2026-12-10:** select **Reading settings → AI service → Codex CLI · text and images**, then sign in once with ChatGPT. The same CLI connection supplies Luna text and native image generation; no separate image keys/login are needed in this mode. Existing story logic and safeguards are unchanged. See [setup, privacy and verified limits](docs/codex-cli.md). `npm run check:codex` covers synthetic CLI/pipeline checks. A reported cover failure was local dimension validation: both retained real images decode as 1254-square PNGs. The repaired server/browser gates accept bounded native square output (512–4096 pixels per side); external providers still require 1024-square. No new inference was used for diagnosis. Repaired browser delivery and sign-in interaction remain **NOT TESTED**. Restart your existing dev/relay processes to load the change, then explicitly regenerate the failed cover.
 
 Use Node.js **20.18 or newer** and npm, from this repository root:

@@ -8,7 +8,8 @@ import { createUsageLog } from './companion-usage.mjs';
 import { createCoverProvider, CoverError } from './cover-provider.mjs';
 import { createCoverDebugLog } from './cover-debug.mjs';
 import { createChatGPT, CHATGPT_MODEL, ChatGPTError } from './chatgpt-provider.mjs';
-import { createCodex, CODEX_TEXT_MODEL } from './codex-provider.mjs';
+import { createCodex } from './codex-provider.mjs';
+import { createAISettings, listApiModels, validModelId } from './ai-settings.mjs';
 
 const MAX_BODY = 100_000;
 export const NVIDIA_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
@@ -46,25 +47,27 @@ async function boundedText(response, capture) {
 
 // Local, single-user relay. No remote storage, arbitrary URL proxy or live test double.
 export async function createCompanionServer(config = {}, dependencies = {}) {
+  config = { ...config };
   const service = await loadCompanion();
   const { validIllustrationSize } = await loadCover();
   const { translator, en } = await loadI18n();
-  const providerName = config.provider || (config.model ? 'ollama' : 'nvidia');
+  let providerName = config.provider || (config.model ? 'ollama' : 'nvidia');
   if (!['ollama', 'openrouter', 'nvidia'].includes(providerName)) throw new Error('Choose nvidia, openrouter or ollama');
-  const model = config.model?.trim() || (providerName === 'nvidia' ? NVIDIA_MODEL : providerName === 'openrouter' ? 'openrouter/free' : '');
-  if (providerName === 'nvidia' && model !== NVIDIA_MODEL) throw new Error('Only the explicitly selected NVIDIA model is enabled');
+  let model = config.model?.trim() || (providerName === 'nvidia' ? NVIDIA_MODEL : providerName === 'openrouter' ? 'openrouter/free' : '');
+  if (providerName === 'nvidia' && !validModelId(model)) throw new Error('Use a valid NVIDIA model ID');
   // This integration intentionally cannot select paid models or paid fallback.
   if (providerName === 'openrouter' && model !== 'openrouter/free' && !/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._:-]+:free$/.test(model)) throw new Error('OpenRouter requires openrouter/free or an explicit :free model');
   let endpoint;
   try { endpoint = new URL(config.url || 'http://127.0.0.1:11434'); }
   catch { throw new Error('Use a valid loopback Ollama origin'); }
   if (!['http:', 'https:'].includes(endpoint.protocol) || !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname) || endpoint.username || endpoint.password || endpoint.pathname !== '/' || endpoint.search || endpoint.hash) throw new Error('Use a loopback Ollama origin');
-  const configured = !!model && (providerName === 'ollama' || (typeof config.key === 'string' && config.key.trim().length > 0));
+  let configured = !!model && (providerName === 'ollama' || (typeof config.key === 'string' && config.key.trim().length > 0));
+  const settings = createAISettings({ ...config, provider: providerName, model }, dependencies.settingsPath);
   if (providerName === 'openrouter' && config.key?.startsWith('nvapi-')) throw new Error('NVIDIA keys require TALEAURA_AI_PROVIDER=nvidia');
   // Opt in per relay, never globally: local Vite/status/Ollama traffic stays local.
   // Node 20 fetch does not inherit the Windows system proxy automatically.
   let dispatcher;
-  if (providerName !== 'ollama' && config.proxy?.trim()) {
+  if (config.proxy?.trim()) {
     try {
       const proxy = new URL(config.proxy.trim());
       if (!['http:', 'https:'].includes(proxy.protocol) || proxy.pathname !== '/' || proxy.search || proxy.hash) throw new Error();
@@ -80,9 +83,9 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
   const usage = await createUsageLog({ directory: dependencies.usageDirectory });
   const coverDebug = await createCoverDebugLog({ directory: dependencies.coverDebugDirectory, secrets });
   const chatgpt = await createChatGPT({ dispatcher }, { directory: dependencies.authDirectory || dependencies.usageDirectory, ...(dependencies.chatgpt || {}) });
-  const codex = await createCodex({ executable: config.codexExecutable, proxy: config.proxy }, dependencies.codex || {});
+  const codex = await createCodex({ executable: config.codexExecutable, proxy: config.proxy, model: config.codexModel }, dependencies.codex || {});
   const selectedProvider = () => ['chatgpt', 'codex'].includes(chatgpt.status().mode) ? chatgpt.status().mode : providerName;
-  const covers = await createCoverProvider({ ...config, provider: providerName, chatgpt, codex }, dependencies, usage, dispatcher, coverDebug);
+  let covers = await createCoverProvider({ ...config, model, provider: providerName, chatgpt, codex }, dependencies, usage, dispatcher, coverDebug);
   const origins = new Set(['http://127.0.0.1:5173', 'http://localhost:5173', 'http://127.0.0.1:4173', 'http://localhost:4173']);
   const coverClientEvents = new Set(['client.image_decoded', 'client.cover_saved', 'client.cover_rendered', 'client.cover_failed']);
   const coverErrors = new Set(['coverSetup', 'coverNoText', 'coverInvalid', 'coverUnavailable', 'coverInterrupted', 'chatRateLimit', 'chatCredentials', 'chatGatewayDenied', 'chatProviderDenied', 'chatModelUnavailable', 'chatBusy', 'chatTimeout', 'gptSignInRequired', 'gptPermissionRequired', 'gptStorageError', 'codexModelUnavailable', 'codexReasoningUnavailable', 'codexCatalogUnavailable', 'codexMissing', 'codexUnavailable', 'codexImageUnavailable', 'codexChatGPTRequired']);
@@ -107,7 +110,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     await debug.write(traceId, 'provider.request', { attempt, provider: providerName, url: String(url), method: 'POST', body });
     const response = await (dependencies.fetch || fetch)(url, {
       method: 'POST', signal, redirect: 'error', headers: { 'Content-Type': 'application/json', ...(config.key ? { Authorization: `Bearer ${config.key}` } : {}) },
-      body: JSON.stringify(body), ...(dispatcher ? { dispatcher } : {}),
+      body: JSON.stringify(body), ...(remote && dispatcher ? { dispatcher } : {}),
     });
     await usage.response(attemptId, providerName, response.status, null);
     const metadata = { attempt, status: response.status, contentType: response.headers.get('content-type'), server: response.headers.get('server'), requestId: response.headers.get('x-request-id') };
@@ -153,7 +156,39 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     }
     if (req.url === '/api/companion/status' && req.method === 'GET') {
       if (selectedProvider() === 'codex') await codex.check();
-      return send(200, { service: 'taleaura-companion', configured: selectedProvider() === 'codex' ? codex.status().configured : selectedProvider() === 'chatgpt' ? chatgpt.status().configured : configured, provider: selectedProvider(), ...(['chatgpt', 'codex'].includes(selectedProvider()) ? { model: selectedProvider() === 'codex' ? CODEX_TEXT_MODEL : CHATGPT_MODEL } : {}), coversConfigured: covers.configured, ...(debug.requested ? { debugLog: debug.status() } : {}) });
+      return send(200, { service: 'taleaura-companion', configured: selectedProvider() === 'codex' ? codex.status().configured : selectedProvider() === 'chatgpt' ? chatgpt.status().configured : configured, provider: selectedProvider(), model: selectedProvider() === 'codex' ? codex.status().model : selectedProvider() === 'chatgpt' ? CHATGPT_MODEL : model, coversConfigured: covers.configured, ...(debug.requested ? { debugLog: debug.status() } : {}) });
+    }
+    if (req.url === '/api/companion/settings' && req.method === 'GET') return send(200, { ...settings.snapshot(), busy: busy || authBusy });
+    if (['/api/companion/settings', '/api/companion/settings/models'].includes(req.url) && req.method === 'POST') {
+      if (!origins.has(req.headers.origin) || req.headers['content-type'] !== 'application/json') return send(403, { error: 'chatUnavailable' });
+      if (busy || authBusy || chatgpt.status().pending || codex.status().pending || codex.status().checking) return send(409, { error: 'chatBusy' });
+      authBusy = true;
+      try {
+        const input = await readJson(req, 6000);
+        if (req.url.endsWith('/models')) {
+          if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !['provider', 'key'].includes(k)) || (input.key !== undefined && typeof input.key !== 'string')) throw new ChatGPTError('aiSettingsInvalid');
+          const key = input.key?.trim() || settings.profile(input.provider)?.key || '';
+          return send(200, { models: await listApiModels(input.provider, key, dependencies.fetch || fetch, dispatcher) });
+        }
+        const prepared = settings.prepare(input);
+        if (prepared.codexModel) {
+          codex.validateModel(prepared.codexModel);
+          await settings.save(prepared);
+          codex.selectModel(prepared.codexModel);
+        } else {
+          // Add new secrets before any provider can use them, including old
+          // retained journal redactions. Saving itself never sends inference.
+          debug.addSecret(prepared.key); coverDebug.addSecret(prepared.key);
+          const nextConfig = { ...config, provider: prepared.provider, model: prepared.model, key: prepared.key, chatgpt, codex };
+          const nextCovers = await createCoverProvider(nextConfig, { ...dependencies, imageUsage: covers.imageUsage }, usage, dispatcher, coverDebug);
+          await settings.save(prepared);
+          await covers.imageUsage.flush();
+          config = nextConfig; providerName = prepared.provider; model = prepared.model; configured = !!prepared.key;
+          covers = nextCovers;
+        }
+        return send(200, { ...settings.snapshot(), codexModel: codex.status().model });
+      } catch (error) { return send(400, { error: error instanceof ChatGPTError ? error.key : 'aiSettingsStorage' }); }
+      finally { authBusy = false; }
     }
     if (req.url === '/api/companion/codex/status' && req.method === 'GET') return send(200, { ...await codex.check(), busy: busy || authBusy });
     if (req.url?.startsWith('/api/companion/codex/') && req.method === 'POST') {
@@ -251,7 +286,7 @@ export async function createCompanionServer(config = {}, dependencies = {}) {
     const isMedia = isCover || isScene;
     const requestProvider = selectedProvider();
     if (requestProvider === 'codex') await codex.check();
-    const requestModel = requestProvider === 'codex' ? CODEX_TEXT_MODEL : requestProvider === 'chatgpt' ? CHATGPT_MODEL : model;
+    const requestModel = requestProvider === 'codex' ? codex.status().model : requestProvider === 'chatgpt' ? CHATGPT_MODEL : model;
     const gptStatus = requestProvider === 'codex' ? codex.status() : requestProvider === 'chatgpt' ? chatgpt.status() : null;
     if (isMedia ? !covers.configured : !(gptStatus ? gptStatus.configured : configured)) {
       const error = gptStatus && !gptStatus.configured
@@ -340,6 +375,11 @@ export async function createConfiguredCompanionServer() {
   // Explicit selection wins; preserve older provider-specific configurations.
   const provider = process.env.TALEAURA_AI_PROVIDER || (process.env.TALEAURA_NVIDIA_API_KEY || process.env.NVIDIA_API_KEY ? 'nvidia' : process.env.TALEAURA_OLLAMA_MODEL ? 'ollama' : process.env.TALEAURA_OPENROUTER_API_KEY ? 'openrouter' : 'nvidia');
   return createCompanionServer({ provider, url: process.env.TALEAURA_OLLAMA_URL, proxy: process.env.TALEAURA_HTTPS_PROXY, debug: process.env.TALEAURA_DEBUG_LOG === '1',
+    codexModel: process.env.TALEAURA_CODEX_MODEL,
+    apiProfiles: {
+      nvidia: { model: process.env.TALEAURA_NVIDIA_MODEL || NVIDIA_MODEL, key: process.env.TALEAURA_NVIDIA_API_KEY ?? process.env.NVIDIA_API_KEY ?? '' },
+      openrouter: { model: process.env.TALEAURA_OPENROUTER_MODEL || 'openrouter/free', key: process.env.TALEAURA_OPENROUTER_API_KEY || '' },
+    },
     codexExecutable: process.env.TALEAURA_CODEX_CLI,
     imageKey: process.env.TALEAURA_NVIDIA_IMAGE_API_KEY,
     imageProvider: process.env.TALEAURA_IMAGE_PROVIDER,
@@ -347,7 +387,7 @@ export async function createConfiguredCompanionServer() {
     cloudflareAccountId: process.env.TALEAURA_CLOUDFLARE_ACCOUNT_ID,
     debugSecrets: [process.env.TALEAURA_NVIDIA_API_KEY, process.env.NVIDIA_API_KEY, process.env.TALEAURA_OPENROUTER_API_KEY, process.env.TALEAURA_OLLAMA_API_KEY],
     model: provider === 'nvidia' ? process.env.TALEAURA_NVIDIA_MODEL : provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_MODEL : process.env.TALEAURA_OLLAMA_MODEL,
-    key: provider === 'nvidia' ? process.env.TALEAURA_NVIDIA_API_KEY || process.env.NVIDIA_API_KEY : provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_API_KEY : process.env.TALEAURA_OLLAMA_API_KEY });
+    key: provider === 'nvidia' ? process.env.TALEAURA_NVIDIA_API_KEY ?? process.env.NVIDIA_API_KEY : provider === 'openrouter' ? process.env.TALEAURA_OPENROUTER_API_KEY : process.env.TALEAURA_OLLAMA_API_KEY }, { settingsPath: fileURLToPath(new URL('../.env', import.meta.url)) });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

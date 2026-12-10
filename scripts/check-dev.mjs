@@ -22,7 +22,7 @@ const session = await startLocal({ companionOptions: { port: 0, createServer: as
 try {
   const url = `http://127.0.0.1:${session.relay.port}/api/companion/status`;
   const status = await (await fetch(url)).json();
-  assert.deepEqual(status, { service: 'taleaura-companion', configured: false, provider: 'nvidia', coversConfigured: false });
+  assert.deepEqual(status, { service: 'taleaura-companion', configured: false, provider: 'nvidia', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b', coversConfigured: false });
   const reused = await ensureCompanion({ port: session.relay.port, createServer: () => { throw new Error('must not start a duplicate'); } });
   assert.equal(reused.owned, false); await reused.close();
   assert.equal((await fetch(url)).status, 200, 'closing a reused handle must leave the external relay alive');

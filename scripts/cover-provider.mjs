@@ -1,7 +1,7 @@
 import { loadCover, loadScene } from './load-companion.mjs';
 import { createImageUsageLog } from './image-usage.mjs';
 import { CHATGPT_MODEL, CHATGPT_EFFORT, ChatGPTError } from './chatgpt-provider.mjs';
-import { CODEX_IMAGE_MODEL, CODEX_TEXT_MODEL } from './codex-provider.mjs';
+import { CODEX_IMAGE_MODEL } from './codex-provider.mjs';
 
 export const COVER_IMAGE_MODEL = 'black-forest-labs/flux.1-schnell';
 export const COVER_IMAGE_URL = 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell';
@@ -79,22 +79,23 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
   const imageKey = cloudflare ? config.cloudflareKey?.trim() : config.imageKey?.trim();
   const nativeImageModel = cloudflare ? CLOUDFLARE_IMAGE_MODEL : COVER_IMAGE_MODEL;
   const useCLI = () => config.chatgpt?.status().mode === 'codex';
-  const imageUsage = await createImageUsageLog({ directory: dependencies.usageDirectory, provider: () => useCLI() ? 'codex' : imageProvider, accountId });
+  const imageUsage = dependencies.imageUsage || await createImageUsageLog({ directory: dependencies.usageDirectory, provider: () => useCLI() ? 'codex' : imageProvider, accountId });
   const imageUrl = cloudflare ? `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${nativeImageModel}` : COVER_IMAGE_URL;
-  const isConfigured = () => useCLI() ? config.codex.status().configured && config.codex.status().imageAvailable : (config.chatgpt?.status().mode === 'chatgpt' ? config.chatgpt.status().configured : config.provider === 'nvidia' && !!config.key?.trim()) && !!imageKey && (!cloudflare || !!accountId);
+  const apiModel = config.model || (config.provider === 'openrouter' ? 'openrouter/free' : CHAT_MODEL);
+  const isConfigured = () => useCLI() ? config.codex.status().configured && config.codex.status().imageAvailable : (config.chatgpt?.status().mode === 'chatgpt' ? config.chatgpt.status().configured : ['nvidia', 'openrouter'].includes(config.provider) && !!config.key?.trim()) && !!imageKey && (!cloudflare || !!accountId);
   const fetcher = dependencies.fetch || fetch;
   async function post(url, key, body, signal, attemptId, maxBytes, traceId, stage, onResponse) {
     if (signal.aborted) throw new CoverError('coverStopped');
     let response;
     const multipart = body instanceof FormData;
-    const provider = stage === 'image' ? imageProvider : 'nvidia';
+    const provider = stage === 'image' ? imageProvider : config.provider;
     try { response = await fetcher(url, { method: 'POST', redirect: 'error', signal,
       headers: { ...(!multipart ? { 'Content-Type': 'application/json' } : {}), Accept: 'application/json', Authorization: `Bearer ${key}`, ...(traceId ? { 'X-Taleaura-Cover-Trace': traceId } : {}) }, body: multipart ? body : JSON.stringify(body), ...(dispatcher ? { dispatcher } : {}) }); }
     catch {
       await debug?.write(traceId, 'provider.failed', { stage, category: signal.aborted ? 'aborted' : 'network' });
       throw new CoverError(signal.aborted ? 'coverStopped' : 'coverUnavailable');
     }
-    await debug?.write(traceId, 'provider.response', { stage, provider, model: stage === 'image' ? nativeImageModel : CHAT_MODEL, status: response.status, contentType: response.headers.get('content-type'), requestId: response.headers.get('x-request-id') });
+    await debug?.write(traceId, 'provider.response', { stage, provider, model: stage === 'image' ? nativeImageModel : apiModel, status: response.status, contentType: response.headers.get('content-type'), requestId: response.headers.get('x-request-id') });
     await onResponse?.(response.status);
     await usage.response(attemptId, provider, response.status, null);
     let data;
@@ -106,8 +107,8 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
   return { get configured() { return isConfigured(); }, get imageModel() { return useCLI() ? CODEX_IMAGE_MODEL : nativeImageModel; }, imageUsage, async run(input, signal, traceId) {
     const useCodex = useCLI();
     const useChatGPT = config.chatgpt?.status().mode === 'chatgpt';
-    const textProvider = useCodex ? 'codex' : useChatGPT ? 'chatgpt' : 'nvidia';
-    const textModel = useCodex ? CODEX_TEXT_MODEL : useChatGPT ? CHATGPT_MODEL : CHAT_MODEL;
+    const textProvider = useCodex ? 'codex' : useChatGPT ? 'chatgpt' : config.provider;
+    const textModel = useCodex ? config.codex.status().model : useChatGPT ? CHATGPT_MODEL : apiModel;
     const selectedImageProvider = useCodex ? 'codex' : imageProvider;
     const imageModel = useCodex ? CODEX_IMAGE_MODEL : nativeImageModel;
     const scene = input?.purpose === 'reading_scene';
@@ -131,7 +132,7 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
     const brief = await attempt(scene ? 'scene_plan' : 'cover_brief', textModel, async id => {
       const shape = { type: 'string' };
       const fields = Object.keys(service.COVER_BRIEF_LIMITS);
-      const body = { model: CHAT_MODEL, messages: scene ? scenes.sceneMessages(request) : service.coverMessages(request), stream: false, max_tokens: scene ? 2400 : 3000, temperature: 0.2, chat_template_kwargs: { enable_thinking: false },
+      const body = { model: textModel, messages: scene ? scenes.sceneMessages(request) : service.coverMessages(request), stream: false, max_tokens: scene ? 2400 : 3000, temperature: 0.2, ...(config.provider === 'openrouter' ? { provider: { require_parameters: true, data_collection: 'deny', max_price: { prompt: 0, completion: 0 } } } : { chat_template_kwargs: { enable_thinking: false } }),
         response_format: scene ? scenes.sceneResponseFormat(request) : { type: 'json_schema', json_schema: { name: 'cover_brief', strict: true, schema: { type: 'object', additionalProperties: false,
           required: fields, properties: Object.fromEntries(fields.map(field => [field, shape])) } } } };
       await journal?.write(traceId, 'brief.request', { provider: textProvider, model: textModel, messages: body.messages, sourceCount: request.sources.length, coverage: request.coverage,
@@ -156,7 +157,7 @@ export async function createCoverProvider(config, dependencies, usage, dispatche
           throw error;
         }
       } else {
-        const data = await post('https://integrate.api.nvidia.com/v1/chat/completions', config.key, body, signal, id, 64_000, traceId, 'brief');
+        const data = await post(config.provider === 'openrouter' ? 'https://openrouter.ai/api/v1/chat/completions' : 'https://integrate.api.nvidia.com/v1/chat/completions', config.key, body, signal, id, 64_000, traceId, 'brief');
         finishReason = data.choices?.[0]?.finish_reason;
         content = data.choices?.[0]?.message?.content;
       }

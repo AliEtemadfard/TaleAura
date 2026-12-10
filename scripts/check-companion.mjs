@@ -226,7 +226,7 @@ await withServer({ provider: 'openrouter', key: 'synthetic-key' }, { fetch: asyn
   return Response.json({ choices: [{ message: { content: JSON.stringify(answerFor(request)) } }] });
 } }, async base => {
   const status = await (await fetch(base + '/api/companion/status')).json();
-  assert.deepEqual(status, { service: 'taleaura-companion', configured: true, provider: 'openrouter', coversConfigured: false });
+  assert.deepEqual(status, { service: 'taleaura-companion', configured: true, provider: 'openrouter', model: 'openrouter/free', coversConfigured: false });
   assert.ok(!JSON.stringify(status).includes('synthetic-key'));
   const result = await (await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) })).json();
   assert.deepEqual(result.answer, answerFor(request));
@@ -235,7 +235,7 @@ await withServer({ provider: 'openrouter', key: 'synthetic-key', model: 'synthet
   const result = await (await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) })).json();
   assert.equal(result.error, 'chatRateLimit');
 });
-await assert.rejects(createCompanionServer({ provider: 'nvidia', model: 'some-other-model' }), /explicitly selected NVIDIA model/);
+await assert.rejects(createCompanionServer({ provider: 'nvidia', model: 'bad\nmodel' }), /valid NVIDIA model ID/);
 await assert.rejects(createCompanionServer({ provider: 'openrouter', key: 'nvapi-synthetic-key' }), /NVIDIA keys require/);
 await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { fetch: async (url, options) => {
   assert.equal(url, 'https://integrate.api.nvidia.com/v1/chat/completions');
@@ -256,7 +256,7 @@ await withServer({ provider: 'nvidia', key: 'synthetic-key' }, { fetch: async (u
   return Response.json({ choices: [{ message: { content: JSON.stringify(answerFor(request)), reasoning_content: 'Never forward private reasoning' }, finish_reason: 'stop' }] });
 } }, async base => {
   const status = await (await fetch(base + '/api/companion/status')).json();
-  assert.deepEqual(status, { service: 'taleaura-companion', configured: true, provider: 'nvidia', coversConfigured: false });
+  assert.deepEqual(status, { service: 'taleaura-companion', configured: true, provider: 'nvidia', model: NVIDIA_MODEL, coversConfigured: false });
   const result = await (await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) })).json();
   assert.deepEqual(result.answer, answerFor(request));
   assert.ok(!JSON.stringify(result).includes('Never forward private reasoning'));
@@ -345,7 +345,7 @@ await withServer({ provider: 'nvidia', key: 'synthetic-key', proxy: 'http://127.
   return Response.json({ choices: [{ message: { content: JSON.stringify(answerFor(request)) } }] });
 } }, async base => {
   const status = await (await fetch(base + '/api/companion/status')).json();
-  assert.deepEqual(status, { service: 'taleaura-companion', configured: true, provider: 'nvidia', coversConfigured: false });
+  assert.deepEqual(status, { service: 'taleaura-companion', configured: true, provider: 'nvidia', model: NVIDIA_MODEL, coversConfigured: false });
   const result = await (await fetch(base + '/api/companion/ask', { method: 'POST', headers, body: JSON.stringify(request) })).json();
   assert.deepEqual(result.answer, answerFor(request));
 });

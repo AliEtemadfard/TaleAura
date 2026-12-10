@@ -1,5 +1,7 @@
 # Sequential implementation roadmap
 
+**Confirmed settings amendment, implemented 2026-12-10:** [Models and connections](ai-settings.md) adds explicit Codex model choice and NVIDIA/free-only OpenRouter model/key setup within the existing local phases. It changes no story scope, image provider, billing or deployment. `check:settings` and extended `check:codex` cover persistence, routing, privacy and model compatibility gates synthetically; browser use and arbitrary newly selected live models remain **NOT TESTED**.
+
 **Confirmed connection correction, implemented 2026-12-10:** the user approved available CLI Luna `gpt-5.6-luna`; the earlier exact CLI pin is superseded. One-click connection, saved-login reuse and distinct auth/catalog readiness states address sign-in friction without changing phase scope or story logic. Synthetic checks cover the new flow; live generation and browser acceptance remain **NOT TESTED**. See [current verification](codex-cli.md).
 
 **Confirmed usage visibility, implemented 2026-12-10:** the [library AI usage panel](ai-usage.md) shows reported local tokens/cost and available Codex account usage without inference, billing changes or phase expansion. Synthetic accounting/metadata-timeout regressions pass; live account reporting and browser presentation remain **NOT TESTED**.

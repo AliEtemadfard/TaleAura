@@ -48,5 +48,5 @@ export async function createDebugLog({ enabled = false, directory, secrets = [] 
     catch (error) { fail(error); }
     await write(null, 'debug.started', { format: 'taleaura-debug-1', redactions: ['credentials', 'reasoning fields'], retention: 'append-only; no automatic deletion', note: 'Unvalidated provider output is diagnostic data, not a grounded answer.' });
   }
-  return { requested: enabled, status: () => state, write, flush: () => queue };
+  return { requested: enabled, status: () => state, write, addSecret: value => { if (value && !hidden.includes(value)) hidden.push(value); }, flush: () => queue };
 }

@@ -30,6 +30,7 @@ export async function createCoverDebugLog({ directory, secrets = [] } = {}) {
   catch { state = 'unavailable'; console.warn('[companion] local cover log unavailable'); }
   return {
     status: () => state,
+    addSecret: value => { if (value && !hidden.includes(value)) hidden.push(value); },
     write(traceId, event, data = {}) {
       const record = JSON.stringify({ timestamp: new Date().toISOString(), eventId: randomUUID(), traceId, event, data: clean(data, hidden) }) + '\n';
       queue = queue.then(async () => {

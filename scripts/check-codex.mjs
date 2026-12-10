@@ -41,7 +41,9 @@ function cliDouble() {
         if (method === 'model/list') {
           const result = () => reply(catalog === 'broken' ? { data: null } : catalog === 'paginated' && !params.cursor ? { data: [], nextCursor: 'page-2' } : catalog === 'loop' ? { data: [], nextCursor: 'same-cursor' } : {
             data: [{ id: 'luna', model: catalog === 'missing' ? 'gpt-6-luna' : CODEX_TEXT_MODEL, hidden: false,
-              supportedReasoningEfforts: [{ reasoningEffort: 'low' }, ...(catalog === 'effort' ? [] : [{ reasoningEffort: 'medium' }])] }] });
+              supportedReasoningEfforts: [{ reasoningEffort: 'low' }, ...(catalog === 'effort' ? [] : [{ reasoningEffort: 'medium' }])] },
+              { id: 'synthetic-sol', model: 'synthetic-sol', displayName: 'Synthetic Sol', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'medium' }] },
+              { id: 'synthetic-incompatible', model: 'synthetic-incompatible', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }] });
           if (holdModels) deferredModels.push(result); else result();
           return;
         }
@@ -51,13 +53,13 @@ function cliDouble() {
         if (method === 'account/logout') { connected = false; return reply({}); }
         if (method === 'thread/start') {
           assert.equal(params.ephemeral, true); assert.equal(params.sandbox, 'read-only'); assert.equal(params.approvalPolicy, 'never');
-          assert.ok(!params.cwd.startsWith(resolve('.'))); assert.equal(params.model, CODEX_TEXT_MODEL);
+          assert.ok(!params.cwd.startsWith(resolve('.'))); assert.ok([CODEX_TEXT_MODEL, 'synthetic-sol'].includes(params.model));
           const id = `thread-${childId}-${threads.size}`; threads.set(id, params);
-          return reply({ thread: { id }, model: CODEX_TEXT_MODEL, modelProvider: 'taleaura_codex' });
+          return reply({ thread: { id }, model: params.model, modelProvider: 'taleaura_codex' });
         }
         if (method === 'thread/unsubscribe') return reply({});
         if (method === 'turn/start') {
-          assert.equal(params.model, CODEX_TEXT_MODEL); assert.equal(params.summary, 'none');
+          assert.equal(params.model, threads.get(params.threadId).model); assert.equal(params.summary, 'none');
           const thread = threads.get(params.threadId), image = thread.config['features.image_generation'];
           const turnId = `turn-${calls.length}`;
           reply({ turn: { id: turnId, status: 'inProgress', items: [] } });
@@ -147,6 +149,13 @@ try {
   assert.equal(fake.calls.filter(c=>c.method==='account/rateLimits/read').length,1,'quota reads are cached/coalesced, not inference');
   assert.ok(!JSON.stringify(accountReport).includes('PRIVATE_'));
   assert.equal(await codex.image('A single blue envelope. No text.', new AbortController().signal), png.toString('base64'));
+  codex.selectModel('synthetic-sol');
+  await codex.complete(messages,schema,'cover_brief',new AbortController().signal);
+  assert.equal(fake.calls.filter(c=>c.method==='turn/start').at(-1).params.model,'synthetic-sol');
+  assert.equal(fake.calls.filter(c=>c.method==='turn/start').at(-1).params.effort,'low');
+  await codex.image('One envelope.',new AbortController().signal);
+  assert.equal(fake.calls.filter(c=>c.method==='turn/start').at(-1).params.model,'synthetic-sol');
+  codex.selectModel(CODEX_TEXT_MODEL);
   assert.equal(fake.calls.filter(c=>c.method==='account/login/start').length, 1, 'same CLI login for text and images');
   fake.image(false); await codex.refreshModels();
   await assert.rejects(codex.image('x', new AbortController().signal), e=>e.key==='codexImageUnavailable');
@@ -192,7 +201,7 @@ try {
   let state = { version: 1, hostId: `urn:uuid:${randomUUID()}`, mode: 'codex', activeId: null, accounts: [], welcomed: true };
   const pipeline = cliDouble(); pipeline.connect();
   const server = await createCompanionServer({ provider: 'nvidia', imageProvider: 'cloudflare' }, {
-    usageDirectory: directory, debugDirectory: directory, coverDebugDirectory: directory,
+    usageDirectory: directory, debugDirectory: directory, coverDebugDirectory: directory, settingsPath: join(directory,'.env'),
     chatgpt: { storage: { read: async()=>state, write: async value=>{state=value;} } },
     codex: { directory: join(directory,'pipeline-cli'), spawn: pipeline.spawn },
     fetch: async()=>assert.fail('Codex mode must not dispatch NVIDIA, Cloudflare or direct OAuth requests'),
@@ -203,6 +212,21 @@ try {
     const status=await(await fetch(base+'/api/companion/status')).json(); assert.equal(status.provider,'codex'); assert.equal(status.model,CODEX_TEXT_MODEL); assert.equal(status.coversConfigured,true,'no separate image credentials required');
     assert.deepEqual(await(await post('/api/companion/codex/login',{})).json(),{alreadyConnected:true});
     assert.equal(pipeline.calls.filter(c=>c.method==='account/login/start').length,0,'persisted login reused after adapter startup');
+    const catalog = await (await fetch(base+'/api/companion/codex/status')).json();
+    assert.ok(catalog.models.some(m=>m.id==='synthetic-sol' && m.compatible));
+    assert.equal((await post('/api/companion/settings',{codexModel:'synthetic-incompatible'})).status,400);
+    assert.equal((await post('/api/companion/settings',{codexModel:'not-listed'})).status,400);
+    assert.equal((await post('/api/companion/settings',{codexModel:'synthetic-sol'})).status,200);
+    assert.equal((await (await fetch(base+'/api/companion/status')).json()).model,'synthetic-sol');
+    assert.ok((await readFile(join(directory,'.env'),'utf8')).includes('TALEAURA_CODEX_MODEL=synthetic-sol'));
+    assert.equal(pipeline.calls.filter(c=>c.method==='turn/start').length,0,'model selection is metadata/configuration only');
+    pipeline.output({kind:'clarify',sentences:[]});
+    const selected = companion.buildRequest(snapshot,'لیلا کجاست؟','question',undefined,0);
+    assert.equal((await post('/api/companion/ask',selected)).status,200);
+    assert.equal(pipeline.calls.filter(c=>c.method==='turn/start').at(-1).params.model,'synthetic-sol');
+    assert.equal(pipeline.calls.filter(c=>c.method==='turn/start').at(-1).params.effort,'medium');
+    await post('/api/companion/settings',{codexModel:CODEX_TEXT_MODEL});
+    const selectionCalls = pipeline.calls.filter(c=>c.method==='turn/start').length;
     const localOnly=await(await fetch(base+'/api/companion/usage')).json(); assert.equal(localOnly.codex,null);
     assert.equal(pipeline.calls.filter(c=>c.method==='account/rateLimits/read').length,0,'collapsed panel reads local counters only');
     const account=await(await fetch(base+'/api/companion/usage?account=1')).json(); assert.equal(account.codex.windows[0].primary.usedPercent,25);
@@ -213,7 +237,7 @@ try {
       pipeline.catalog(catalog); await post('/api/companion/codex/models',{});
       const failed=await post('/api/companion/ask',request);
       assert.equal(failed.status,503); assert.equal((await failed.json()).error,error,'preserve specific setup errors through HTTP');
-      assert.equal(pipeline.calls.filter(c=>c.method==='turn/start').length,0);
+      assert.equal(pipeline.calls.filter(c=>c.method==='turn/start').length,selectionCalls);
     }
     pipeline.catalog('ok'); await post('/api/companion/codex/models',{});
     pipeline.output({ kind:'answer',sentences:[{text:'لیلا کنار پنجرهٔ ایستگاه نشسته بود.',sourceIds:[request.passages[0].id],quote:text,interpretation:false}] });

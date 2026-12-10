@@ -1,5 +1,7 @@
 # Library AI usage
 
+**Model settings amendment, 2026-12-10:** [explicit model changes](ai-settings.md) are recorded under the actual selected model ID for each subsequent request. The illustrative Luna API comparison still includes only its named Luna models; selecting another Codex model does not assign it a Luna price or infer a charge.
+
 Status: **Implemented, 2026-12-10**. **Confirmed:** a library section for tokens, cost and available Codex usage. The section preserves PDF reading, provider selection, prompts, K/view boundaries, memory, scene decisions and all generation safeguards. No inference or billing action is performed by usage reads.
 
 ## What the library shows

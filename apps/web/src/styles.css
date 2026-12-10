@@ -272,6 +272,18 @@ summary::-webkit-details-marker { display: none; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .ai-settings .setting-row { flex-wrap: wrap; margin-block: 14px; }
 .ai-settings select { max-width: 100%; min-width: 0; }
+.ai-settings { padding-block: 4px; }
+.ai-connection-card { margin-block: 18px; padding: 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--paper); }
+.ai-connection-card h4 { margin: 0 0 18px; font-size: .95rem; }
+.ai-field { display: grid; gap: 8px; margin-block: 15px; font-size: .8rem; }
+.ai-field input,.ai-field select { width: 100%; min-width: 0; box-sizing: border-box; }
+.ai-key-input { display: flex; align-items: stretch; gap: 8px; }
+.ai-key-input input { flex: 1; }
+.ai-key-input button { flex-shrink: 0; }
+.ai-clear-key { display: flex; align-items: center; gap: 8px; font-size: .75rem; margin-block: 14px; }
+.ai-clear-key input { width: auto; }
+.ai-advanced { margin-block: 18px; }
+.ai-advanced summary { cursor: pointer; font-size: .8rem; }
 .ai-model { overflow-wrap: anywhere; text-align: start; }
 .ai-usage { margin-block: 0 32px; border: 1px solid var(--border); border-radius: 18px; padding: 22px; background: var(--surface); }
 .usage-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
